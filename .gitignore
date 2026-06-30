@@ -1,0 +1,45 @@
+# Dependencies
+node_modules/
+.pnp/
+.pnp.js
+
+# Build output
+dist/
+release/
+../AtomicAudioBuild/
+public/drum_loop.wav
+build-log.txt
+
+# Electron
+electron-builder.yml
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+*.log
+
+# Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Env
+.env
+.env.local
+.env.*.local
+
+# Data
+data/
+
+# 旧版本备份 / 临时文件
+gaishan/
+*.bak
+*.tmp
+结构.md
+

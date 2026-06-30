@@ -1,0 +1,58 @@
+{
+  "name": "atomic-audio",
+  "productName": "Atomic Audio",
+  "version": "2.0.0",
+  "description": "Atomic Audio — 原子吐息音频可视化桌面应用（系统音频响应 · IMAX 级震撼）",
+  "author": "Atomic Audio contributors",
+  "license": "MIT",
+  "type": "module",
+  "main": "desktop/main.cjs",
+  "scripts": {
+    "dev": "vite",
+    "dev:electron": "node scripts/dev-electron.mjs",
+    "build": "vite build",
+    "build:electron": "vite build && electron-builder --win --x64",
+    "build:electron:dir": "vite build && electron-builder --win --x64 --dir",
+    "lint": "tsc --noEmit"
+  },
+  "dependencies": {
+    "three": "^0.184.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.184.0",
+    "electron": "^42.5.1",
+    "electron-builder": "^26.0.0",
+    "typescript": "~5.8.2",
+    "vite": "^6.2.3"
+  },
+  "build": {
+    "appId": "com.atomic-audio.desktop",
+    "productName": "Atomic Audio",
+    "directories": {
+      "output": "../AtomicAudioBuild"
+    },
+    "files": [
+      "desktop/**/*",
+      "dist/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "artifactName": "AtomicAudio-${version}-Setup.${ext}"
+    },
+    "asar": true
+  }
+}

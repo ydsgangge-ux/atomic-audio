@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Atomic Audio · 原子音频</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #07121d; }
+    body { font-family: -apple-system, "Segoe UI", "Microsoft YaHei", system-ui, sans-serif; color: #d8e6f0; user-select: none; }
+    #scene-root { position: fixed; inset: 0; z-index: 1; }
+    #scene-root canvas { display: block; width: 100%; height: 100%; }
+
+    /* 释放原子吐息时的全屏闪白 */
+    #flash-overlay {
+      position: fixed; inset: 0; z-index: 50;
+      background: rgba(160, 225, 255, 0.9);
+      pointer-events: none; opacity: 0;
+    }
+
+    /* === 顶部 HUD === */
+    #hud-top {
+      position: fixed; top: 20px; left: 24px; right: 24px; z-index: 10;
+      display: flex; justify-content: space-between; align-items: flex-start;
+      pointer-events: none;
+    }
+    .wordmark { pointer-events: auto; }
+    .wordmark .title {
+      font-size: 22px; font-weight: 700; letter-spacing: 0.12em;
+      color: #f4c95d; text-shadow: 0 0 18px rgba(244, 201, 93, 0.4);
+    }
+    .wordmark .title span { color: #8fc4e8; }
+    .wordmark .subtitle {
+      font-size: 11px; letter-spacing: 0.35em; margin-top: 4px;
+      color: #6a8499; text-transform: uppercase;
+    }
+    .status-line {
+      margin-top: 12px; display: flex; align-items: center; gap: 8px;
+      font-size: 12px; color: #8aa5b8;
+    }
+    .status-dot {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: #4a6072; transition: background 0.3s;
+    }
+    .status-dot.live {
+      background: #6bc26b; box-shadow: 0 0 8px #6bc26b;
+      animation: pulse 1.6s ease-in-out infinite;
+    }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+
+    /* === 右上 EQ 读数 === */
+    .eq-readout {
+      pointer-events: auto; display: flex; flex-direction: column; gap: 6px;
+      width: 180px;
+    }
+    .eq-row { display: flex; align-items: center; gap: 8px; }
+    .eq-label {
+      width: 32px; font-size: 10px; letter-spacing: 0.1em;
+      color: #6a8499; font-weight: 600;
+    }
+    .eq-track {
+      flex: 1; height: 4px; background: rgba(255,255,255,0.08);
+      border-radius: 2px; overflow: hidden;
+    }
+    .eq-fill {
+      height: 100%; width: 0%; border-radius: 2px;
+      background: linear-gradient(90deg, #2ea8ff, #f4c95d);
+      transition: width 60ms linear;
+    }
+
+    /* === 底部控制栏 === */
+    #dock {
+      position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
+      z-index: 10; display: flex; align-items: center; gap: 10px;
+      padding: 10px 14px; border-radius: 14px;
+      background: rgba(10, 20, 30, 0.55); backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+    }
+    .icon-btn {
+      width: 40px; height: 40px; border-radius: 10px;
+      border: 1px solid rgba(255,255,255,0.08); background: transparent;
+      color: #8aa5b8; cursor: pointer; display: flex; align-items: center; justify-content: center;
+      transition: all 0.18s ease;
+    }
+    .icon-btn:hover { color: #d8e6f0; background: rgba(255,255,255,0.06); border-color: rgba(255,255,255,0.18); }
+    .icon-btn.active {
+      color: #f4c95d; background: rgba(244, 201, 93, 0.12);
+      border-color: rgba(244, 201, 93, 0.4); box-shadow: 0 0 14px rgba(244, 201, 93, 0.3);
+    }
+    .icon-btn svg { width: 20px; height: 20px; }
+
+    /* 原子吐息按钮特殊高亮 */
+    #btn-breath { color: #49d8ff; border-color: rgba(73, 216, 255, 0.3); }
+    #btn-breath:hover {
+      color: #eaffff; background: rgba(73, 216, 255, 0.18);
+      border-color: rgba(73, 216, 255, 0.7); box-shadow: 0 0 18px rgba(73, 216, 255, 0.5);
+    }
+
+    .dock-divider { width: 1px; height: 24px; background: rgba(255,255,255,0.08); margin: 0 4px; }
+
+    /* === 主题色块 === */
+    #swatches {
+      position: fixed; bottom: 24px; right: 24px; z-index: 10;
+      display: flex; gap: 6px; padding: 8px;
+      background: rgba(10, 20, 30, 0.55); backdrop-filter: blur(14px);
+      border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .swatch {
+      width: 22px; height: 22px; border-radius: 6px; cursor: pointer;
+      opacity: 0.55; transition: all 0.18s ease;
+      border: 2px solid transparent;
+    }
+    .swatch:hover { opacity: 1; transform: scale(1.1); }
+    .swatch.active { opacity: 1; border-color: #fff; box-shadow: 0 0 10px currentColor; }
+
+    /* === 左下角控制面板 === */
+    #side-panel {
+      position: fixed; bottom: 24px; left: 24px; z-index: 10;
+      display: flex; flex-direction: column; gap: 10px;
+      padding: 12px 14px; border-radius: 12px;
+      background: rgba(10, 20, 30, 0.55); backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 11px; color: #8aa5b8;
+    }
+    .slider-row { display: flex; align-items: center; gap: 10px; }
+    .slider-row label { width: 56px; letter-spacing: 0.05em; }
+    .slider-row input[type="range"] {
+      -webkit-appearance: none; width: 120px; height: 4px;
+      background: rgba(255,255,255,0.1); border-radius: 2px; outline: none;
+    }
+    .slider-row input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%;
+      background: #f4c95d; cursor: pointer; box-shadow: 0 0 8px rgba(244, 201, 93, 0.5);
+    }
+
+    /* === 右键菜单 === */
+    #context-menu {
+      position: fixed; z-index: 100; min-width: 180px;
+      padding: 6px; border-radius: 10px;
+      background: rgba(10, 20, 30, 0.92); backdrop-filter: blur(18px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+      display: none; font-size: 12px; color: #d8e6f0;
+    }
+    #context-menu.visible { display: block; }
+    #context-menu .ctx-item {
+      padding: 8px 12px; border-radius: 6px; cursor: pointer;
+      display: flex; align-items: center; justify-content: space-between;
+      transition: background 0.15s;
+    }
+    #context-menu .ctx-item:hover { background: rgba(255,255,255,0.08); }
+    #context-menu .ctx-sep { height: 1px; background: rgba(255,255,255,0.08); margin: 4px 0; }
+    #context-menu .ctx-submenu {
+      display: none; padding-left: 12px;
+      flex-direction: column; gap: 2px;
+    }
+    #context-menu .ctx-item.expand .ctx-submenu { display: flex; }
+    #context-menu .ctx-theme-chip {
+      display: flex; align-items: center; gap: 8px;
+      padding: 6px 12px; border-radius: 6px; cursor: pointer;
+    }
+    #context-menu .ctx-theme-chip:hover { background: rgba(255,255,255,0.08); }
+    #context-menu .ctx-theme-chip.active { background: rgba(244, 201, 93, 0.12); }
+    #context-menu .ctx-dot {
+      width: 12px; height: 12px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.2);
+    }
+
+    /* === 调参面板（可折叠） === */
+    #tune-panel {
+      position: fixed; top: 80px; right: 24px; z-index: 15;
+      width: 240px; padding: 14px; border-radius: 12px;
+      background: rgba(10, 20, 30, 0.72); backdrop-filter: blur(18px);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+      display: none; font-size: 11px; color: #8aa5b8;
+    }
+    #tune-panel.visible { display: block; }
+    #tune-panel .tune-title {
+      font-size: 12px; font-weight: 700; letter-spacing: 0.15em;
+      color: #f4c95d; margin-bottom: 10px; text-transform: uppercase;
+    }
+    #tune-panel .tune-row { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
+    #tune-panel .tune-row-head { display: flex; justify-content: space-between; align-items: center; }
+    #tune-panel .tune-row label { letter-spacing: 0.05em; }
+    #tune-panel .tune-row .tune-val {
+      font-family: "Consolas", monospace; color: #d8e6f0; font-size: 10px;
+    }
+    #tune-panel .tune-row input[type="range"] {
+      -webkit-appearance: none; width: 100%; height: 4px;
+      background: rgba(255,255,255,0.1); border-radius: 2px; outline: none;
+    }
+    #tune-panel .tune-row input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%;
+      background: #8fc4e8; cursor: pointer; box-shadow: 0 0 8px rgba(143, 196, 232, 0.5);
+    }
+    #tune-panel .tune-reset {
+      width: 100%; padding: 6px; border-radius: 6px; cursor: pointer;
+      background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1);
+      color: #8aa5b8; font-size: 11px; transition: all 0.15s;
+    }
+    #tune-panel .tune-reset:hover { background: rgba(255,255,255,0.1); color: #d8e6f0; }
+
+    /* === Loading 遮罩 === */
+    #loading {
+      position: fixed; inset: 0; z-index: 100;
+      background: #07121d; display: flex; align-items: center; justify-content: center;
+      flex-direction: column; gap: 16px; transition: opacity 0.5s ease;
+    }
+    .loading-title {
+      font-size: 20px; font-weight: 700; letter-spacing: 0.15em; color: #f4c95d;
+    }
+    .loading-sub { font-size: 12px; color: #6a8499; letter-spacing: 0.2em; }
+    .loading-bar {
+      width: 180px; height: 2px; background: rgba(255,255,255,0.1);
+      border-radius: 1px; overflow: hidden; margin-top: 8px;
+    }
+    .loading-bar::after {
+      content: ''; display: block; width: 40%; height: 100%;
+      background: linear-gradient(90deg, transparent, #f4c95d, transparent);
+      animation: loading-slide 1.4s ease-in-out infinite;
+    }
+    @keyframes loading-slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(350%); } }
+  </style>
+</head>
+<body>
+  <div id="scene-root"></div>
+  <div id="flash-overlay"></div>
+
+  <header id="hud-top">
+    <div class="wordmark">
+      <div class="title">ATOMIC<span>AUDIO</span></div>
+      <div class="subtitle">原子音频 · 频谱地形仪</div>
+      <div class="status-line">
+        <div class="status-dot" id="status-dot"></div>
+        <span id="status-text">待机</span>
+      </div>
+    </div>
+    <div class="eq-readout">
+      <div class="eq-row"><span class="eq-label">BASS</span><div class="eq-track"><div class="eq-fill" id="eq-bass"></div></div></div>
+      <div class="eq-row"><span class="eq-label">MID</span><div class="eq-track"><div class="eq-fill" id="eq-mid"></div></div></div>
+      <div class="eq-row"><span class="eq-label">HI</span><div class="eq-track"><div class="eq-fill" id="eq-treble"></div></div></div>
+    </div>
+  </header>
+
+  <div id="dock">
+    <button class="icon-btn" id="btn-system" title="系统音频" aria-label="系统音频">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8"/><path d="M12 16v4"/>
+      </svg>
+    </button>
+    <button class="icon-btn" id="btn-mic" title="麦克风" aria-label="麦克风">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/><path d="M8 21h8"/>
+      </svg>
+    </button>
+    <button class="icon-btn" id="btn-demo" title="Demo 节奏" aria-label="Demo 节奏">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 14v-4"/><path d="M8 18V6"/><path d="M13 16V8"/><path d="M18 12v-1"/><path d="M21 14v-4"/>
+      </svg>
+    </button>
+    <div class="dock-divider"></div>
+    <button class="icon-btn" id="btn-breath" title="触发原子吐息" aria-label="触发原子吐息">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 2v6"/><path d="M12 16v6"/><path d="M4.2 7l5.2 3"/><path d="M14.6 14l5.2 3"/>
+        <path d="M19.8 7l-5.2 3"/><path d="M9.4 14l-5.2 3"/><circle cx="12" cy="12" r="2.4"/>
+      </svg>
+    </button>
+  </div>
+
+  <div id="swatches"></div>
+
+  <div id="side-panel">
+    <div class="slider-row">
+      <label>灵敏度</label>
+      <input type="range" id="sens-slider" min="0.4" max="2.5" step="0.05" value="1.1" />
+    </div>
+    <div class="slider-row">
+      <label>自转</label>
+      <input type="range" id="rot-slider" min="-0.2" max="0.2" step="0.01" value="0.05" />
+    </div>
+  </div>
+
+  <div id="loading">
+    <div class="loading-title">ATOMIC AUDIO</div>
+    <div class="loading-sub">INITIALIZING REACTOR</div>
+    <div class="loading-bar"></div>
+  </div>
+
+  <!-- 右键菜单 -->
+  <div id="context-menu">
+    <div class="ctx-item" id="ctx-tune">调参面板</div>
+    <div class="ctx-item" id="ctx-breath">触发原子吐息</div>
+    <div class="ctx-sep"></div>
+    <div class="ctx-item" id="ctx-themes-toggle">主题 ▸</div>
+    <div id="ctx-themes-list" style="display:none;"></div>
+    <div class="ctx-sep"></div>
+    <div class="ctx-item" id="ctx-wallpaper">应用为动态壁纸</div>
+    <div class="ctx-item" id="ctx-reset-tune">重置调参</div>
+  </div>
+
+  <!-- 调参面板 -->
+  <div id="tune-panel">
+    <div class="tune-title">调参面板</div>
+    <div class="tune-row">
+      <div class="tune-row-head"><label>画质档位</label><span class="tune-val" id="val-quality">高</span></div>
+      <select id="tune-quality" style="width:100%;background:rgba(10,18,30,0.8);color:#cfe8f5;border:1px solid rgba(255,255,255,0.1);padding:4px;border-radius:4px;">
+        <option value="low">低（省电 / 核显）</option>
+        <option value="medium">中（平衡）</option>
+        <option value="high" selected>高（默认）</option>
+        <option value="ultra">极致（压榨显卡）</option>
+        <option value="insane">顶级发烧友（压榨极限）</option>
+      </select>
+    </div>
+    <div class="tune-row">
+      <div class="tune-row-head"><label>可视化模式</label><span class="tune-val" id="val-viz">柱状阵列</span></div>
+      <select id="tune-viz" style="width:100%;background:rgba(10,18,30,0.8);color:#cfe8f5;border:1px solid rgba(255,255,255,0.1);padding:4px;border-radius:4px;">
+        <option value="pillars" selected>柱状阵列（默认）</option>
+        <option value="sphere">呼吸球</option>
+        <option value="ring">频谱光环</option>
+        <option value="particles">粒子云</option>
+      </select>
+    </div>
+    <div class="tune-row">
+      <div class="tune-row-head"><label>灵敏度</label><span class="tune-val" id="val-sens">1.10</span></div>
+      <input type="range" id="tune-sens" min="0.4" max="2.5" step="0.05" value="1.1" />
+    </div>
+    <div class="tune-row">
+      <div class="tune-row-head"><label>低音强度</label><span class="tune-val" id="val-bass">1.00</span></div>
+      <input type="range" id="tune-bass" min="0" max="3" step="0.05" value="1.0" />
+    </div>
+    <div class="tune-row">
+      <div class="tune-row-head"><label>高频强度</label><span class="tune-val" id="val-treble">1.00</span></div>
+      <input type="range" id="tune-treble" min="0" max="3" step="0.05" value="1.0" />
+    </div>
+    <div class="tune-row">
+      <div class="tune-row-head"><label>发光强度</label><span class="tune-val" id="val-glow">0.85</span></div>
+      <input type="range" id="tune-glow" min="0.1" max="2.0" step="0.05" value="0.85" />
+    </div>
+    <div class="tune-row">
+      <div class="tune-row-head"><label>水波纹强度</label><span class="tune-val" id="val-echo">1.00</span></div>
+      <input type="range" id="tune-echo" min="0" max="1.5" step="0.05" value="1.0" />
+    </div>
+    <div class="tune-row">
+      <div class="tune-row-head"><label>光波颜色</label><span class="tune-val" id="val-ripple-color">#4DE6FF</span></div>
+      <input type="color" id="tune-ripple-color" value="#4de6ff" style="width:100%;height:28px;border:1px solid rgba(255,255,255,0.1);border-radius:4px;background:transparent;cursor:pointer;" />
+    </div>
+    <div class="tune-row">
+      <div class="tune-row-head"><label>光波数量</label><span class="tune-val" id="val-ripple-count">1.0</span></div>
+      <input type="range" id="tune-ripple-count" min="0" max="3" step="0.1" value="1.0" />
+    </div>
+    <div class="tune-row">
+      <div class="tune-row-head"><label>光波种类数</label><span class="tune-val" id="val-ripple-on">4</span></div>
+      <input type="range" id="tune-ripple-on" min="0" max="4" step="1" value="4" />
+    </div>
+    <div class="tune-row">
+      <div class="tune-row-head"><label>波纹灵敏度</label><span class="tune-val" id="val-bass-thr">0.16</span></div>
+      <input type="range" id="tune-bass-thr" min="0.05" max="0.5" step="0.01" value="0.16" />
+    </div>
+    <div class="tune-row">
+      <div class="tune-row-head"><label>波纹间隔(ms)</label><span class="tune-val" id="val-bass-int">220</span></div>
+      <input type="range" id="tune-bass-int" min="80" max="10000" step="10" value="220" />
+    </div>
+    <div class="tune-row">
+      <div class="tune-row-head"><label>流星开关</label><span class="tune-val" id="val-meteor-on">开</span></div>
+      <input type="range" id="tune-meteor-on" min="0" max="1" step="1" value="1" />
+    </div>
+    <div class="tune-row">
+      <div class="tune-row-head"><label>流星概率</label><span class="tune-val" id="val-meteor-prob">0.40</span></div>
+      <input type="range" id="tune-meteor-prob" min="0" max="1" step="0.05" value="0.4" />
+    </div>
+    <div class="tune-row">
+      <div class="tune-row-head"><label>空闲起伏</label><span class="tune-val" id="val-idle">1.00</span></div>
+      <input type="range" id="tune-idle" min="0" max="2" step="0.05" value="1.0" />
+    </div>
+    <div class="tune-row">
+      <div class="tune-row-head"><label>自转速度</label><span class="tune-val" id="val-rot">0.05</span></div>
+      <input type="range" id="tune-rot" min="-0.2" max="0.2" step="0.01" value="0.05" />
+    </div>
+    <div class="tune-row">
+      <div class="tune-row-head"><label>视角距离</label><span class="tune-val" id="val-cam-dist">32</span></div>
+      <input type="range" id="tune-cam-dist" min="10" max="50" step="1" value="32" />
+    </div>
+    <div class="tune-row">
+      <div class="tune-row-head"><label>水平角度</label><span class="tune-val" id="val-cam-azi">0°</span></div>
+      <input type="range" id="tune-cam-azi" min="-3.14" max="3.14" step="0.05" value="0" />
+    </div>
+    <div class="tune-row">
+      <div class="tune-row-head"><label>垂直仰角</label><span class="tune-val" id="val-cam-ele">24°</span></div>
+      <input type="range" id="tune-cam-ele" min="0.08" max="1.1" step="0.02" value="0.42" />
+    </div>
+    <button class="tune-reset" id="tune-reset-btn">重置为默认</button>
+  </div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
