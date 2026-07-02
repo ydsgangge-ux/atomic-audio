@@ -1,213 +1,370 @@
 /**
- * vizSphere.ts — 玻璃球 + 水漩涡可视化模式
+ * vizSphere.ts — 玻璃水球可视化模式
  *
- * 效果：
- * - 外层：透明玻璃球壳（Fresnel 反射 + 折射）
- * - 内层：水体填充，中心有漩涡随音频转动
- * - 低频 → 漩涡旋转速度加快
- * - 中频 → 水面波动增强
- * - 高频 → 水花飞溅效果
+ * 分层结构（让水和漩涡真正可见）：
+ * 1. 外层玻璃壳：几乎透明，只有 Fresnel 边缘发光（DoubleSide）
+ * 2. 内层水体：球壳内表面画高对比螺旋漩涡纹（discard 水面以上）
+ * 3. 水面圆盘：在水位线处画波纹 + 泡沫白边
+ * 4. 漩涡核心：中心发光点
  *
- * 实现：单层球体 + ShaderMaterial，片元着色器用 raymarching
- * 模拟玻璃球内的水体和漩涡
+ * 水位：水占下面 2/3（local y < waterLevel）
+ * 音频驱动：
+ * - 低音 → 漩涡旋转速度 + 球体脉动
+ * - 中频 → 水面波动 + 漩涡条纹数量
+ * - 高频 → 水花飞溅亮点
  */
 import * as THREE from 'three';
 import { scene } from './sceneSetup.js';
 import { currentTheme } from './themes.js';
 
-let sphereMesh: THREE.Mesh | null = null;
-let sphereMat: THREE.ShaderMaterial | null = null;
+let group: THREE.Group | null = null;
+let glassMat: THREE.ShaderMaterial | null = null;
+let waterMat: THREE.ShaderMaterial | null = null;
+let surfaceMat: THREE.ShaderMaterial | null = null;
+let coreMat: THREE.ShaderMaterial | null = null;
 
-const sphereUniforms = {
+const RADIUS = 10;
+// 水位线（local y）：水占下面 2/3 → 水面在球心上方 RADIUS/3 ≈ 3.33
+const WATER_LEVEL = RADIUS / 3;
+
+const uniforms = {
   uTime: { value: 0 },
-  uSubBass: { value: 0 },
   uBass: { value: 0 },
   uMid: { value: 0 },
   uHighMid: { value: 0 },
   uTreble: { value: 0 },
-  uBaseColor1: { value: new THREE.Color() },
-  uBaseColor2: { value: new THREE.Color() },
-  uGlowIntensity: { value: 0.85 },
+  uGlow: { value: 0.85 },
   uRippleColor: { value: new THREE.Color() },
+  uWaterDeep: { value: new THREE.Color(0.02, 0.12, 0.28) },
+  uWaterBright: { value: new THREE.Color(0.15, 0.6, 0.9) },
+  uVortexColor: { value: new THREE.Color(0.6, 0.95, 1.0) },
 };
 
-const vertexShader = /* glsl */ `
-varying vec3 vWorldPos;
+/* ───────── 玻璃壳 shader ───────── */
+const glassVS = `
 varying vec3 vNormal;
 varying vec3 vViewDir;
-
+varying vec3 vLocalPos;
 void main() {
-  vWorldPos = (modelMatrix * vec4(position, 1.0)).xyz;
+  vLocalPos = position;
   vNormal = normalize(normalMatrix * normal);
-  vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-  vViewDir = normalize(-mvPosition.xyz);
-  gl_Position = projectionMatrix * mvPosition;
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vViewDir = normalize(-mv.xyz);
+  gl_Position = projectionMatrix * mv;
 }
 `;
 
-const fragmentShader = /* glsl */ `
+const glassFS = `
+uniform float uGlow;
+uniform vec3 uRippleColor;
+uniform float uBass;
+varying vec3 vNormal;
+varying vec3 vViewDir;
+varying vec3 vLocalPos;
+void main() {
+  float fres = pow(1.0 - abs(dot(vNormal, vViewDir)), 2.2);
+  // 玻璃几乎透明，只有边缘发光
+  vec3 col = uRippleColor * fres * (0.6 + uBass * 0.4) * uGlow;
+  // 水位线处的玻璃折射边（高亮一条环）
+  float line = smoothstep(0.15, 0.0, abs(vLocalPos.y - ${WATER_LEVEL.toFixed(2)}));
+  col += uRippleColor * line * 0.5 * uGlow;
+  float alpha = fres * 0.7 + line * 0.4 + 0.04;
+  gl_FragColor = vec4(col, alpha);
+}
+`;
+
+/* ───────── 水体（内壳）shader ───────── */
+const waterVS = `
+varying vec3 vLocalPos;
+varying vec3 vNormal;
+varying vec3 vViewDir;
+void main() {
+  vLocalPos = position;
+  vNormal = normalize(normalMatrix * normal);
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vViewDir = normalize(-mv.xyz);
+  gl_Position = projectionMatrix * mv;
+}
+`;
+
+const waterFS = `
 uniform float uTime;
-uniform float uSubBass;
 uniform float uBass;
 uniform float uMid;
 uniform float uHighMid;
 uniform float uTreble;
-uniform vec3 uBaseColor1;
-uniform vec3 uBaseColor2;
-uniform float uGlowIntensity;
+uniform float uGlow;
+uniform vec3 uWaterDeep;
+uniform vec3 uWaterBright;
+uniform vec3 uVortexColor;
 uniform vec3 uRippleColor;
-
-varying vec3 vWorldPos;
+varying vec3 vLocalPos;
 varying vec3 vNormal;
 varying vec3 vViewDir;
 
-// ─ 简易 3D 噪声 ──
-float noise(vec3 p) {
-  return sin(p.x * 1.5) * sin(p.y * 1.7 + 0.3) * sin(p.z * 1.3 + 0.7) * 0.5
-       + sin(p.x * 2.3 + p.y * 1.1) * 0.3
-       + sin(p.z * 1.9 - p.x * 0.7) * 0.2;
+// 简易噪声
+float hash(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+float noise(vec3 p){
+  vec3 i = floor(p); vec3 f = fract(p);
+  f = f*f*(3.0-2.0*f);
+  float n = mix(mix(mix(hash(i), hash(i+vec3(1,0,0)), f.x),
+                     mix(hash(i+vec3(0,1,0)), hash(i+vec3(1,1,0)), f.x), f.y),
+                 mix(mix(hash(i+vec3(0,0,1)), hash(i+vec3(1,0,1)), f.x),
+                     mix(hash(i+vec3(0,1,1)), hash(i+vec3(1,1,1)), f.x), f.y), f.z);
+  return n;
 }
 
-// ── 漩涡扭曲函数 ──
-vec3 vortexDistort(vec3 p, float strength, float speed) {
+void main(){
+  // 水位以上 discard（露出空气）
+  if (vLocalPos.y > ${WATER_LEVEL.toFixed(2)}) discard;
+
+  vec3 p = vLocalPos;
+  // 极坐标（绕 y 轴）
   float angle = atan(p.x, p.z);
-  float dist = length(p.xz);
-  float twist = angle + uTime * speed * (1.0 + uBass * 2.0) / (dist + 0.3);
-  float x = cos(twist) * dist;
-  float z = sin(twist) * dist;
-  float yShift = sin(twist * 2.0 + uTime * speed) * strength * 0.3;
-  return vec3(x, p.y + yShift, z);
+  float r = length(p.xz);             // 到中心轴距离
+  float depth = (${WATER_LEVEL.toFixed(2)} - p.y) / ${WATER_LEVEL.toFixed(2)}; // 0=水面 1=深处
+
+  // ─ 漩涡条纹（对数螺旋，越靠中心越密）──
+  float speed = 0.6 + uBass * 4.0;
+  float arms = 3.0 + uMid * 3.0;      // 螺旋臂数
+  // 对数螺旋：angle + log(r) * k，中心 r→0 时 log 趋 -inf，条纹密集
+  float spiralPhase = angle * arms + log(max(r, 0.15)) * 3.5 - uTime * speed;
+  // 主螺旋条纹（硬边亮线）
+  float spiral = sin(spiralPhase);
+  float spiralLine = smoothstep(0.3, 0.9, spiral);
+  // 次级细纹
+  float spiral2 = sin(spiralPhase * 2.0 + 1.5) * 0.5 + 0.5;
+  spiralLine = max(spiralLine, spiral2 * 0.4);
+
+  // 中心漩涡眼（r 小处更亮）
+  float eye = smoothstep(3.0, 0.0, r);
+  // 旋转拖尾
+  float swirl = sin(angle * 2.0 - uTime * speed * 1.5 + r * 0.8) * 0.5 + 0.5;
+
+  // ─ 水体颜色 ──
+  // 深处深蓝，水面亮青
+  vec3 baseCol = mix(uWaterBright, uWaterDeep, depth);
+  // 漩涡条纹叠加（亮色）
+  vec3 col = baseCol;
+  col = mix(col, uVortexColor, spiralLine * (0.5 + eye * 0.5));
+  // 中心眼高亮
+  col += uVortexColor * eye * (0.6 + uBass * 0.8);
+  // 拖尾纹理
+  col += uWaterBright * swirl * 0.15 * (1.0 - eye);
+
+  // ─ 水面附近泡沫 ──
+  float surfaceProx = smoothstep(2.5, 0.0, ${WATER_LEVEL.toFixed(2)} - p.y);
+  float foam = noise(vec3(p.x * 0.8, p.z * 0.8, uTime * 1.2)) * surfaceProx;
+  col = mix(col, vec3(0.9, 0.95, 1.0), foam * 0.6);
+
+  // ─ 高频水花 ──
+  float splash = noise(p * 1.5 + uTime * 3.0);
+  col += vec3(1.0) * smoothstep(0.75, 0.95, splash) * uTreble * 0.5;
+
+  // ─ 边缘菲涅尔（让球体有体积感）──
+  float fres = 1.0 - abs(dot(vNormal, vViewDir));
+  col += uRippleColor * pow(fres, 3.0) * 0.3;
+
+  col *= uGlow * (0.9 + uBass * 0.2);
+
+  // 水体半透明，让漩涡叠加可见
+  float alpha = 0.85;
+  gl_FragColor = vec4(col, alpha);
+}
+`;
+
+/* ───────── 水面圆盘 shader ───────── */
+const surfaceVS = `
+varying vec2 vUv;
+varying vec3 vLocalPos;
+void main() {
+  vUv = uv;
+  vLocalPos = position;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`;
+
+const surfaceFS = `
+uniform float uTime;
+uniform float uMid;
+uniform float uHighMid;
+uniform float uGlow;
+uniform vec3 uRippleColor;
+varying vec2 vUv;
+varying vec3 vLocalPos;
+
+float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float noise(vec2 p){
+  vec2 i = floor(p); vec2 f = fract(p);
+  f = f*f*(3.0-2.0*f);
+  return mix(mix(hash(i), hash(i+vec2(1,0)), f.x),
+             mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), f.x), f.y);
 }
 
+void main(){
+  vec2 c = vUv - 0.5;
+  float r = length(c) * 2.0;  // 0 中心 ~ 1 边缘
+  // 同心波纹（中频驱动）
+  float wave = sin(r * 20.0 - uTime * 3.0) * 0.5 + 0.5;
+  wave *= smoothstep(1.0, 0.0, r);
+  // 漩涡拖尾（中心旋转纹理）
+  float angle = atan(c.y, c.x);
+  float swirl = sin(angle * 4.0 + r * 8.0 - uTime * 2.0) * 0.5 + 0.5;
+  // 泡沫噪声
+  float foam = noise(vUv * 18.0 + uTime * 0.8) * 0.5 + 0.5;
+  foam = smoothstep(0.4, 0.7, foam);
+
+  vec3 col = uRippleColor * 0.4;
+  col += vec3(0.8, 0.9, 1.0) * wave * (0.3 + uMid * 0.5);
+  col += uRippleColor * swirl * 0.2;
+  // 边缘泡沫白边
+  float edge = smoothstep(0.85, 1.0, r);
+  col = mix(col, vec3(0.95, 0.98, 1.0), edge * 0.8);
+  col += vec3(1.0) * foam * 0.15 * uHighMid;
+
+  col *= uGlow;
+  // 中心透明（能看到水下漩涡），边缘不透明
+  float alpha = mix(0.3, 0.85, r) * (0.7 + wave * 0.3);
+  gl_FragColor = vec4(col, alpha);
+}
+`;
+
+/* ───────── 漩涡核心 shader ───────── */
+const coreVS = `
+varying vec3 vNormal;
+varying vec3 vViewDir;
 void main() {
-  vec3 N = normalize(vNormal);
-  vec3 V = normalize(vViewDir);
+  vNormal = normalize(normalMatrix * normal);
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vViewDir = normalize(-mv.xyz);
+  gl_Position = projectionMatrix * mv;
+}
+`;
 
-  // ─ Fresnel 效应（玻璃边缘发光）──
-  float fresnel = pow(1.0 - abs(dot(N, V)), 2.5);
-
-  // ── 玻璃球壳颜色 
-  vec3 glassColor = mix(uBaseColor1, uBaseColor2, fresnel);
-  glassColor += fresnel * uGlowIntensity * 0.5;
-
-  // 球体内的位置（归一化到 -1~1）
-  vec3 localPos = vWorldPos / 10.0;
-
-  // ─ 水面高度：水只装 2/3（y < 0.3 的区域有水）──
-  float waterLevel = 0.3;
-  float isWater = step(localPos.y, waterLevel);
-
-  // ─ 水体渲染 ──
-  vec3 waterColor = vec3(0.05, 0.15, 0.25);
-
-  // 漩涡扭曲（只在水里）
-  float vortexStrength = 0.5 + uMid * 1.5;
-  float vortexSpeed = 1.0 + uBass * 3.0;
-  vec3 twistedPos = vortexDistort(localPos, vortexStrength, vortexSpeed);
-
-  // 水体噪声纹理
-  float waterNoise = noise(twistedPos * 3.0 + uTime * 0.5) * 0.5 + 0.5;
-  waterNoise += noise(twistedPos * 5.0 - uTime * 0.3) * 0.3;
-
-  // 音频驱动的水体颜色变化
-  vec3 waterTint = mix(
-    vec3(0.05, 0.2, 0.4),
-    uRippleColor,
-    uBass * 0.6 + uHighMid * 0.4
-  );
-
-  waterColor = waterTint * (0.5 + waterNoise * 0.5);
-
-  // 高频 → 水花飞溅（亮斑）
-  float sparkle = noise(twistedPos * 8.0 + uTime * 2.0);
-  waterColor += vec3(1.0) * smoothstep(0.7, 0.9, sparkle) * uTreble * 0.4;
-
-  // 水面波动边缘（水面附近 y ≈ waterLevel）
-  float surfaceWave = smoothstep(waterLevel - 0.05, waterLevel, localPos.y);
-  float surfaceFoam = noise(vec3(localPos.x * 5.0, 0.0, localPos.z * 5.0) + uTime * 1.5) * 0.5 + 0.5;
-  surfaceFoam *= smoothstep(waterLevel, waterLevel - 0.08, localPos.y);
-
-  // ── 混合：水 + 玻璃 ──
-  // 有水区域：水色 + 玻璃 Fresnel
-  // 无水区域：纯玻璃（透明感）
-  vec3 finalColor;
-  if (isWater > 0.5) {
-    // 水下：水色为主，边缘玻璃光
-    finalColor = mix(waterColor * 0.7, glassColor, fresnel * 0.5);
-    // 水面泡沫
-    finalColor += vec3(0.8, 0.9, 1.0) * surfaceFoam * 0.3;
-  } else {
-    // 水上：透明玻璃，只有 Fresnel 边缘光
-    finalColor = glassColor * 0.3; // 很淡的玻璃色
-    finalColor += fresnel * uRippleColor * 0.4;
-  }
-
-  // 增加整体亮度
-  finalColor += uGlowIntensity * 0.15;
-
-  // 边缘光晕
-  finalColor += fresnel * uRippleColor * 0.3;
-
-  gl_FragColor = vec4(finalColor, 1.0);
+const coreFS = `
+uniform float uTime;
+uniform float uBass;
+uniform float uGlow;
+uniform vec3 uVortexColor;
+varying vec3 vNormal;
+varying vec3 vViewDir;
+void main(){
+  float fres = 1.0 - abs(dot(vNormal, vViewDir));
+  float pulse = 0.6 + uBass * 0.8 + sin(uTime * 4.0) * 0.1;
+  vec3 col = uVortexColor * (0.5 + fres * 0.8) * pulse * uGlow;
+  gl_FragColor = vec4(col, 1.0);
 }
 `;
 
 export function initVizSphere(): void {
   disposeVizSphere();
-
+  group = new THREE.Group();
   const t = currentTheme();
-  sphereUniforms.uBaseColor1.value.copy(t.uBaseColor1);
-  sphereUniforms.uBaseColor2.value.copy(t.uBaseColor2);
-  sphereUniforms.uGlowIntensity.value = t.uGlowIntensity ?? 0.85;
-  sphereUniforms.uRippleColor.value.copy(t.uRippleColor);
+  uniforms.uGlow.value = t.uGlowIntensity ?? 0.85;
+  uniforms.uRippleColor.value.copy(t.uRippleColor);
+  uniforms.uWaterBright.value.copy(t.uCoolCore).multiplyScalar(0.8).add(new THREE.Color(0.05, 0.3, 0.5));
+  uniforms.uVortexColor.value.copy(t.uRippleColor).multiplyScalar(1.5).add(new THREE.Color(0.2, 0.3, 0.3));
 
-  // 中等细分球体（raymarching 在片元着色器，不需要太高几何细分）
-  const geo = new THREE.IcosahedronGeometry(10, 12);
-
-  sphereMat = new THREE.ShaderMaterial({
-    uniforms: sphereUniforms,
-    vertexShader,
-    fragmentShader,
+  // 1. 玻璃壳（外层，半径 RADIUS）
+  glassMat = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: glassVS,
+    fragmentShader: glassFS,
     transparent: true,
-    side: THREE.FrontSide,
-    depthWrite: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.NormalBlending,
   });
+  const glass = new THREE.Mesh(new THREE.IcosahedronGeometry(RADIUS, 6), glassMat);
+  group.add(glass);
 
-  sphereMesh = new THREE.Mesh(geo, sphereMat);
-  sphereMesh.position.set(0, 8, 0);
-  scene.add(sphereMesh);
+  // 2. 水体内壳（半径略小，让玻璃有厚度感）
+  waterMat = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: waterVS,
+    fragmentShader: waterFS,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.FrontSide,
+    blending: THREE.NormalBlending,
+  });
+  const water = new THREE.Mesh(new THREE.IcosahedronGeometry(RADIUS * 0.96, 6), waterMat);
+  group.add(water);
+
+  // 3. 水面圆盘（在水位线高度）
+  // 圆盘半径 = sqrt(R² - waterLevel²)
+  const surfaceR = Math.sqrt(RADIUS * RADIUS - WATER_LEVEL * WATER_LEVEL);
+  surfaceMat = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: surfaceVS,
+    fragmentShader: surfaceFS,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.NormalBlending,
+  });
+  const surface = new THREE.Mesh(new THREE.CircleGeometry(surfaceR, 64), surfaceMat);
+  surface.rotation.x = -Math.PI / 2;
+  surface.position.y = WATER_LEVEL;
+  group.add(surface);
+
+  // 4. 漩涡核心（中心发光小球）
+  coreMat = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: coreVS,
+    fragmentShader: coreFS,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const core = new THREE.Mesh(new THREE.SphereGeometry(0.8, 24, 24), coreMat);
+  core.position.y = -2; // 水下偏中
+  group.add(core);
+
+  group.position.set(0, 8, 0);
+  scene.add(group);
 }
 
 export function updateVizSphere(
-  _now: number,
+  now: number,
   _dt: number,
   data: { subBass: number; bass: number; mid: number; highMid: number; brilliance: number }
 ): void {
-  if (!sphereMat) return;
-  sphereMat.uniforms.uTime.value = _now * 0.001;
-  sphereMat.uniforms.uSubBass.value = data.subBass;
-  sphereMat.uniforms.uBass.value = data.bass;
-  sphereMat.uniforms.uMid.value = data.mid;
-  sphereMat.uniforms.uHighMid.value = data.highMid;
-  sphereMat.uniforms.uTreble.value = data.brilliance;
+  if (!group) return;
+  uniforms.uTime.value = now * 0.001;
+  uniforms.uBass.value = data.bass;
+  uniforms.uMid.value = data.mid;
+  uniforms.uHighMid.value = data.highMid;
+  uniforms.uTreble.value = data.brilliance;
+  // 低音脉动
+  const s = 1.0 + data.bass * 0.06;
+  group.scale.setScalar(s);
+  // 整体极慢自转，让漩涡有立体感
+  group.rotation.y += 0.0015;
 }
 
 export function applyThemeToVizSphere(): void {
-  if (!sphereMat) return;
+  if (!group) return;
   const t = currentTheme();
-  sphereMat.uniforms.uBaseColor1.value.copy(t.uBaseColor1);
-  sphereMat.uniforms.uBaseColor2.value.copy(t.uBaseColor2);
-  sphereMat.uniforms.uGlowIntensity.value = t.uGlowIntensity ?? 0.85;
-  sphereMat.uniforms.uRippleColor.value.copy(t.uRippleColor);
+  uniforms.uGlow.value = t.uGlowIntensity ?? 0.85;
+  uniforms.uRippleColor.value.copy(t.uRippleColor);
+  uniforms.uWaterBright.value.copy(t.uCoolCore).multiplyScalar(0.8).add(new THREE.Color(0.05, 0.3, 0.5));
+  uniforms.uVortexColor.value.copy(t.uRippleColor).multiplyScalar(1.5).add(new THREE.Color(0.2, 0.3, 0.3));
 }
 
 export function disposeVizSphere(): void {
-  if (sphereMesh) {
-    scene.remove(sphereMesh);
-    sphereMesh.geometry.dispose();
-    if (Array.isArray(sphereMesh.material)) sphereMesh.material.forEach(m => m.dispose());
-    else sphereMesh.material.dispose();
-    sphereMesh = null;
+  if (group) {
+    scene.remove(group);
+    group.traverse(obj => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+        (obj.material as THREE.Material).dispose();
+      }
+    });
+    group = null;
+    glassMat = null;
+    waterMat = null;
+    surfaceMat = null;
+    coreMat = null;
   }
-  sphereMat = null;
 }
