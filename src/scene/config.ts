@@ -138,6 +138,33 @@ export function setQualityLevel(q: QualityLevel): void {
 }
 export function currentPreset(): QualityPreset { return QUALITY_PRESETS[currentQuality]; }
 
+/**
+ * 可视化模式的画质适配参数（用于黑洞/土星/烟雾/四维等新模式）
+ * 根据当前画质档位返回几何细分度、粒子数倍率等
+ */
+export interface VizQualityAdapt {
+  /** 球体/环面的细分段数倍率（0.5~1.0） */
+  segmentsMul: number;
+  /** 粒子最大数量倍率（0.25~1.0） */
+  particlesMul: number;
+  /** 是否启用后处理 Bloom（低档关闭以省性能） */
+  bloom: boolean;
+  /** 像素比 */
+  pixelRatio: number;
+}
+
+const VIZ_QUALITY_ADAPT: Record<QualityLevel, VizQualityAdapt> = {
+  low:     { segmentsMul: 0.4, particlesMul: 0.25, bloom: false, pixelRatio: 0.75 },
+  medium:  { segmentsMul: 0.6, particlesMul: 0.5,  bloom: true,  pixelRatio: 1.0 },
+  high:    { segmentsMul: 0.8, particlesMul: 0.75, bloom: true,  pixelRatio: 1.0 },
+  ultra:   { segmentsMul: 1.0, particlesMul: 1.0,  bloom: true,  pixelRatio: 1.5 },
+  insane:  { segmentsMul: 1.0, particlesMul: 1.0,  bloom: true,  pixelRatio: 2.0 },
+};
+
+export function currentVizQualityAdapt(): VizQualityAdapt {
+  return VIZ_QUALITY_ADAPT[currentQuality];
+}
+
 /** 频率分段数（地形宽度方向） */
 export const COLS = 128;
 /** 时间深度（地形长度方向 = 历史帧数） */
@@ -150,12 +177,13 @@ export const ROWS = 100;
  *   ring       — 频谱光环（多层同心圆环，每层一个频段）
  *   particles  — 粒子云（GPU 粒子，音频驱动运动）
  */
-export type VizMode = 'pillars' | 'sphere' | 'ring' | 'particles';
+export type VizMode = 'pillars' | 'sphere' | 'ring' | 'particles' | 'blackhole' | 'saturn' | 'smoke' | 'tesseract' | 'tron' | 'fireworks' | 'brick' | 'armillary' | 'stage';
 const VIZ_KEY = 'atomic-audio-viz';
+const VALID_VIZ: VizMode[] = ['pillars', 'sphere', 'ring', 'particles', 'blackhole', 'saturn', 'smoke', 'tesseract', 'tron', 'fireworks', 'brick', 'armillary', 'stage'];
 function loadViz(): VizMode {
   try {
     const saved = localStorage.getItem(VIZ_KEY) as VizMode | null;
-    if (saved && ['pillars', 'sphere', 'ring', 'particles'].includes(saved)) return saved;
+    if (saved && VALID_VIZ.includes(saved)) return saved;
   } catch (_) {}
   return 'pillars';
 }

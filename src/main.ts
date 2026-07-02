@@ -32,6 +32,15 @@ import { setQualityLevel, getQuality, type QualityLevel, getVizMode, setVizMode,
 import { initVizSphere, updateVizSphere, applyThemeToVizSphere, disposeVizSphere } from './scene/vizSphere.js';
 import { initVizRing, updateVizRing, applyThemeToVizRing, disposeVizRing } from './scene/vizRing.js';
 import { initVizParticles, updateVizParticles, applyThemeToVizParticles, disposeVizParticles } from './scene/vizParticles.js';
+import { initVizBlackHole, updateVizBlackHole, applyThemeToVizBlackHole, disposeVizBlackHole, setBlackHoleParam, VIZ_BH_PARAMS } from './scene/vizBlackHole.js';
+import { initVizSaturn, updateVizSaturn, applyThemeToVizSaturn, disposeVizSaturn, setSaturnParam, VIZ_SATURN_PARAMS } from './scene/vizSaturn.js';
+import { initVizSmoke, updateVizSmoke, applyThemeToVizSmoke, disposeVizSmoke, setSmokeParam, VIZ_SMOKE_PARAMS } from './scene/vizSmoke.js';
+import { initVizTesseract, updateVizTesseract, applyThemeToVizTesseract, disposeVizTesseract, setTesseractParam, VIZ_TESS_PARAMS } from './scene/vizTesseract.js';
+import { initVizTron, updateVizTron, applyThemeToVizTron, disposeVizTron, setTronParam, VIZ_TRON_PARAMS } from './scene/vizTron.js';
+import { initVizFireworks, updateVizFireworks, applyThemeToVizFireworks, disposeVizFireworks, setFireworksParam, VIZ_FW_PARAMS } from './scene/vizFireworks.js';
+import { initVizBrick, updateVizBrick, applyThemeToVizBrick, disposeVizBrick, setBrickParam, VIZ_BRICK_PARAMS } from './scene/vizBrick.js';
+import { initVizArmillary, updateVizArmillary, applyThemeToVizArmillary, disposeVizArmillary, setArmillaryParam, VIZ_ARM_PARAMS } from './scene/vizArmillary.js';
+import { initVizStage, updateVizStage, applyThemeToVizStage, disposeVizStage, setStageParam, VIZ_STAGE_PARAMS } from './scene/vizStage.js';
 import {
   audioState, onStatusChange, setSensitivity, startSystemAudio,
   startMic, stopMic, startDemo, stopDemo, sampleSpectrum, detectTransients,
@@ -47,10 +56,35 @@ sceneRoot.appendChild(renderer.domElement);
 initPostFX();
 
 /* ---------- 2.5 初始化可视化模式（pillars 模式由 terrain.ts 自动初始化） ---------- */
+// 在 init 之前从 localStorage 恢复参数（确保 layers 等初始化时参数生效）
+{
+  const PARAMS_KEY = 'atomic-audio-viz-params';
+  let saved: Record<string, Record<string, number>> = {};
+  try { saved = JSON.parse(localStorage.getItem(PARAMS_KEY) || '{}'); } catch { /* ignore */ }
+  const m = getVizMode();
+  if (m === 'blackhole' && saved.blackhole) Object.assign(VIZ_BH_PARAMS, saved.blackhole);
+  else if (m === 'saturn' && saved.saturn) Object.assign(VIZ_SATURN_PARAMS, saved.saturn);
+  else if (m === 'smoke' && saved.smoke) Object.assign(VIZ_SMOKE_PARAMS, saved.smoke);
+  else if (m === 'tesseract' && saved.tesseract) Object.assign(VIZ_TESS_PARAMS, saved.tesseract);
+  else if (m === 'tron' && saved.tron) Object.assign(VIZ_TRON_PARAMS, saved.tron);
+  else if (m === 'fireworks' && saved.fireworks) Object.assign(VIZ_FW_PARAMS, saved.fireworks);
+  else if (m === 'brick' && saved.brick) Object.assign(VIZ_BRICK_PARAMS, saved.brick);
+  else if (m === 'armillary' && saved.armillary) Object.assign(VIZ_ARM_PARAMS, saved.armillary);
+  else if (m === 'stage' && saved.stage) Object.assign(VIZ_STAGE_PARAMS, saved.stage);
+}
 const _initViz = getVizMode();
 if (_initViz === 'sphere') initVizSphere();
 else if (_initViz === 'ring') initVizRing();
 else if (_initViz === 'particles') initVizParticles();
+else if (_initViz === 'blackhole') initVizBlackHole();
+else if (_initViz === 'saturn') initVizSaturn();
+else if (_initViz === 'smoke') initVizSmoke();
+else if (_initViz === 'tesseract') initVizTesseract();
+else if (_initViz === 'tron') initVizTron();
+else if (_initViz === 'fireworks') initVizFireworks();
+else if (_initViz === 'brick') initVizBrick();
+else if (_initViz === 'armillary') initVizArmillary();
+else if (_initViz === 'stage') initVizStage();
 
 /** 主题切换时同步应用到当前可视化模式 */
 function applyThemeToCurrentViz(): void {
@@ -58,6 +92,15 @@ function applyThemeToCurrentViz(): void {
   if (m === 'sphere') applyThemeToVizSphere();
   else if (m === 'ring') applyThemeToVizRing();
   else if (m === 'particles') applyThemeToVizParticles();
+  else if (m === 'blackhole') applyThemeToVizBlackHole();
+  else if (m === 'saturn') applyThemeToVizSaturn();
+  else if (m === 'smoke') applyThemeToVizSmoke();
+  else if (m === 'tesseract') applyThemeToVizTesseract();
+  else if (m === 'tron') applyThemeToVizTron();
+  else if (m === 'fireworks') applyThemeToVizFireworks();
+  else if (m === 'brick') applyThemeToVizBrick();
+  else if (m === 'armillary') applyThemeToVizArmillary();
+  else if (m === 'stage') applyThemeToVizStage();
   // pillars 模式由 applyThemeToTerrain 处理
   applyThemeToTerrain();
 }
@@ -247,20 +290,35 @@ function loop(): void {
   if (_viz === 'sphere') updateVizSphere(now, dt, data);
   else if (_viz === 'ring') updateVizRing(now, dt, data);
   else if (_viz === 'particles') updateVizParticles(now, dt, data);
+  else if (_viz === 'blackhole') updateVizBlackHole(now, dt, data);
+  else if (_viz === 'saturn') updateVizSaturn(now, dt, data);
+  else if (_viz === 'smoke') updateVizSmoke(now, dt, data);
+  else if (_viz === 'tesseract') updateVizTesseract(now, dt, data);
+  else if (_viz === 'tron') updateVizTron(now, dt, data);
+  else if (_viz === 'fireworks') updateVizFireworks(now, dt, data);
+  else if (_viz === 'brick') updateVizBrick(now, dt, data);
+  else if (_viz === 'armillary') updateVizArmillary(now, dt, data);
+  else if (_viz === 'stage') updateVizStage(now, dt, data);
   else updateTerrain(now, dt, data);
   updateStars(dt);
   updateMeteors(dtk);
   updateSparks(dt, dtk);
 
-  // === 原子吐息 ===
-  checkClimax(data.legacyBass, data.legacyTreble, now);
+  // === 原子吐息（仅 pillars 模式触发，新 4 个模式禁用） ===
+  const _vizForBreath = getVizMode();
+  if (_vizForBreath === 'pillars' || _vizForBreath === 'sphere' || _vizForBreath === 'ring' || _vizForBreath === 'particles') {
+    checkClimax(data.legacyBass, data.legacyTreble, now);
+  }
   updateAtomicBreath(now, dt);
   updateBreathEffectRings(dtk);
 
   // === 相机动态 ===
   camState.azimuth += camState.autoSpin * 0.001 * dt;
-  updateCameraPosition();
-  applyCameraDynamics(data.legacyBass);
+  // tron / brick 模式：相机由 HUD 模式控制，跳过轨道相机
+  if (_viz !== 'tron' && _viz !== 'brick') {
+    updateCameraPosition();
+    applyCameraDynamics(data.legacyBass);
+  }
 
   // === 后处理 ===
   const breathIntensity = isBreathActive() ? 0.6 : 0;
@@ -484,8 +542,15 @@ if (!desktop?.isWallpaperMode) {
   const valRippleOn = $('val-ripple-on');
   tuneRippleOn?.addEventListener('input', () => {
     const v = parseInt(tuneRippleOn.value, 10);
-    // v=0 → 0b0000, v=1 → 0b0001, v=2 → 0b0011, v=3 → 0b0111, v=4 → 0b1111
-    rippleMask = v === 0 ? 0 : (1 << v) - 1;
+    // 位含义固定：bit0=鼓点, bit1=高频, bit2=流星, bit3=原子吐息
+    // 滑块顺序（高频太频繁，放到最后才开启，与原子吐息互换）：
+    //   v=0 → 全关
+    //   v=1 → 鼓点                     = 0b0001
+    //   v=2 → 鼓点 + 流星               = 0b0101
+    //   v=3 → 鼓点 + 流星 + 原子吐息     = 0b1101
+    //   v=4 → 鼓点 + 流星 + 原子吐息 + 高频 = 0b1111
+    const MASK_MAP = [0b0000, 0b0001, 0b0101, 0b1101, 0b1111];
+    rippleMask = MASK_MAP[v] ?? 0;
     if (valRippleOn) valRippleOn.textContent = String(v);
   });
 
@@ -583,8 +648,17 @@ if (!desktop?.isWallpaperMode) {
   tuneViz?.addEventListener('change', () => {
     const m = tuneViz.value as VizMode;
     setVizMode(m);
-    const vizLabel: Record<VizMode, string> = { pillars: '柱状阵列', sphere: '呼吸球', ring: '频谱光环', particles: '粒子云' };
+    const vizLabel: Record<VizMode, string> = {
+      pillars: '柱状阵列', sphere: '呼吸球', ring: '频谱光环', particles: '粒子云',
+      blackhole: '黑洞', saturn: '土星', smoke: '烟雾', tesseract: '四维空间',
+      tron: '光轮隧道', fireworks: '烟花夜空', brick: '掌机赛车',
+      armillary: '浑天仪', stage: '舞台灯光秀',
+    };
     if (valViz) valViz.textContent = vizLabel[m];
+    // 切换专属调参面板的显隐
+    document.querySelectorAll<HTMLElement>('[data-viz]').forEach(el => {
+      el.style.display = el.dataset.viz === m ? '' : 'none';
+    });
     // 切换模式需刷新页面重建场景
     setTimeout(() => location.reload(), 200);
   });
@@ -637,6 +711,153 @@ if (!desktop?.isWallpaperMode) {
     if (valRippleColor) valRippleColor.textContent = hex.toUpperCase();
   }
   updateTuneSlidersFromTheme();
+
+  /* ===== 新增 4 个模式专属调参 ===== */
+  // 启动时显示当前模式的面板
+  {
+    const curMode = getVizMode();
+    document.querySelectorAll<HTMLElement>('[data-viz]').forEach(el => {
+      el.style.display = el.dataset.viz === curMode ? '' : 'none';
+    });
+  }
+
+  // 参数持久化（localStorage）
+  const PARAMS_KEY = 'atomic-audio-viz-params';
+  function loadVizParams(): Record<string, Record<string, number>> {
+    try { return JSON.parse(localStorage.getItem(PARAMS_KEY) || '{}'); } catch { return {}; }
+  }
+  function saveVizParam(mode: string, key: string, value: number): void {
+    const all = loadVizParams();
+    if (!all[mode]) all[mode] = {};
+    all[mode][key] = value;
+    try { localStorage.setItem(PARAMS_KEY, JSON.stringify(all)); } catch { /* ignore */ }
+  }
+
+  // 通用：为 range input 绑定 input 事件，同步显示值并调用回调
+  function bindRange(id: string, valId: string, fmt: (v: number) => string, cb: (v: number) => void): void {
+    const el = $(id) as HTMLInputElement | null;
+    const val = $(valId);
+    if (!el) return;
+    el.addEventListener('input', () => {
+      const v = parseFloat(el.value);
+      if (val) val.textContent = fmt(v);
+      cb(v);
+    });
+  }
+
+  // 黑洞
+  bindRange('tune-bh-glow', 'val-bh-glow', v => v.toFixed(2), v => { setBlackHoleParam('glow', v); saveVizParam('blackhole', 'glow', v); });
+  bindRange('tune-bh-intake', 'val-bh-intake', v => v.toFixed(2), v => { setBlackHoleParam('intake', v); saveVizParam('blackhole', 'intake', v); });
+  bindRange('tune-bh-spin', 'val-bh-spin', v => v.toFixed(2), v => { setBlackHoleParam('spin', v); saveVizParam('blackhole', 'spin', v); });
+  bindRange('tune-bh-particles', 'val-bh-particles', v => v.toFixed(2), v => { setBlackHoleParam('particles', v); saveVizParam('blackhole', 'particles', v); });
+
+  // 土星
+  bindRange('tune-sat-glow', 'val-sat-glow', v => v.toFixed(2), v => { setSaturnParam('glow', v); saveVizParam('saturn', 'glow', v); });
+  bindRange('tune-sat-ring', 'val-sat-ring', v => v.toFixed(2), v => { setSaturnParam('ringOpacity', v); saveVizParam('saturn', 'ringOpacity', v); });
+  bindRange('tune-sat-ast', 'val-sat-ast', v => v.toFixed(2), v => { setSaturnParam('asteroidCount', v); saveVizParam('saturn', 'asteroidCount', v); });
+  bindRange('tune-sat-spin', 'val-sat-spin', v => v.toFixed(2), v => { setSaturnParam('spin', v); saveVizParam('saturn', 'spin', v); });
+
+  // 烟雾
+  bindRange('tune-smk-glow', 'val-smk-glow', v => v.toFixed(2), v => { setSmokeParam('glow', v); saveVizParam('smoke', 'glow', v); });
+  bindRange('tune-smk-density', 'val-smk-density', v => v.toFixed(2), v => { setSmokeParam('density', v); saveVizParam('smoke', 'density', v); });
+  bindRange('tune-smk-speed', 'val-smk-speed', v => v.toFixed(2), v => { setSmokeParam('speed', v); saveVizParam('smoke', 'speed', v); });
+  bindRange('tune-smk-hue', 'val-smk-hue', v => v.toFixed(2), v => { setSmokeParam('hue', v); saveVizParam('smoke', 'hue', v); });
+  bindRange('tune-smk-spread', 'val-smk-spread', v => v.toFixed(2), v => { setSmokeParam('hueSpread', v); saveVizParam('smoke', 'hueSpread', v); });
+
+  // 四维空间
+  bindRange('tune-tess-glow', 'val-tess-glow', v => v.toFixed(2), v => { setTesseractParam('glow', v); saveVizParam('tesseract', 'glow', v); });
+  bindRange('tune-tess-width', 'val-tess-width', v => v.toFixed(2), v => { setTesseractParam('lineWidth', v); saveVizParam('tesseract', 'lineWidth', v); });
+  bindRange('tune-tess-speed', 'val-tess-speed', v => v.toFixed(2), v => { setTesseractParam('speed', v); saveVizParam('tesseract', 'speed', v); });
+  bindRange('tune-tess-layers', 'val-tess-layers', v => String(Math.round(v)), v => {
+    setTesseractParam('layers', Math.round(v));
+    saveVizParam('tesseract', 'layers', Math.round(v));
+    // 改变层数需重建场景
+    setTimeout(() => location.reload(), 100);
+  });
+
+  // 光轮隧道
+  bindRange('tune-tron-speed', 'val-tron-speed', v => v.toFixed(2), v => { setTronParam('speed', v); saveVizParam('tron', 'speed', v); });
+  bindRange('tune-tron-glow', 'val-tron-glow', v => v.toFixed(2), v => { setTronParam('glow', v); saveVizParam('tron', 'glow', v); });
+  bindRange('tune-tron-width', 'val-tron-width', v => v.toFixed(0), v => {
+    setTronParam('tunnelWidth', Math.round(v));
+    saveVizParam('tron', 'tunnelWidth', Math.round(v));
+    setTimeout(() => location.reload(), 100);
+  });
+
+  // 烟花夜空
+  bindRange('tune-fw-glow', 'val-fw-glow', v => v.toFixed(2), v => { setFireworksParam('glow', v); saveVizParam('fireworks', 'glow', v); });
+  bindRange('tune-fw-rate', 'val-fw-rate', v => v.toFixed(2), v => { setFireworksParam('launchRate', v); saveVizParam('fireworks', 'launchRate', v); });
+  bindRange('tune-fw-grav', 'val-fw-grav', v => v.toFixed(2), v => { setFireworksParam('gravity', v); saveVizParam('fireworks', 'gravity', v); });
+
+  // 掌机赛车
+  bindRange('tune-brick-speed', 'val-brick-speed', v => v.toFixed(2), v => { setBrickParam('speed', v); saveVizParam('brick', 'speed', v); });
+  bindRange('tune-brick-glow', 'val-brick-glow', v => v.toFixed(2), v => { setBrickParam('glow', v); saveVizParam('brick', 'glow', v); });
+  bindRange('tune-brick-scale', 'val-brick-scale', v => v.toFixed(2), v => { setBrickParam('scale', v); saveVizParam('brick', 'scale', v); });
+
+  // 浑天仪
+  bindRange('tune-arm-glow', 'val-arm-glow', v => v.toFixed(2), v => { setArmillaryParam('glow', v); saveVizParam('armillary', 'glow', v); });
+  bindRange('tune-arm-spin', 'val-arm-spin', v => v.toFixed(2), v => { setArmillaryParam('spin', v); saveVizParam('armillary', 'spin', v); });
+  bindRange('tune-arm-tilt', 'val-arm-tilt', v => v.toFixed(2), v => { setArmillaryParam('tilt', v); saveVizParam('armillary', 'tilt', v); });
+  bindRange('tune-arm-stars', 'val-arm-stars', v => v.toFixed(2), v => { setArmillaryParam('stars', v); saveVizParam('armillary', 'stars', v); });
+
+  // 舞台灯光秀
+  bindRange('tune-stg-glow', 'val-stg-glow', v => v.toFixed(2), v => { setStageParam('glow', v); saveVizParam('stage', 'glow', v); });
+  bindRange('tune-stg-beams', 'val-stg-beams', v => v.toFixed(2), v => { setStageParam('beams', v); saveVizParam('stage', 'beams', v); });
+  bindRange('tune-stg-speed', 'val-stg-speed', v => v.toFixed(2), v => { setStageParam('speed', v); saveVizParam('stage', 'speed', v); });
+  bindRange('tune-stg-strobe', 'val-stg-strobe', v => v.toFixed(2), v => { setStageParam('strobe', v); saveVizParam('stage', 'strobe', v); });
+
+  // 从 localStorage 恢复参数并应用到当前模式 + 更新 UI 滑块
+  {
+    const saved = loadVizParams();
+    const mode = getVizMode();
+    const params = saved[mode] || {};
+    const applyAndSync: { mode: string; key: string; sliderId: string; valId: string; setter: (k: string, v: number) => void; fmt: (v: number) => string; }[] = [
+      { mode: 'blackhole', key: 'glow', sliderId: 'tune-bh-glow', valId: 'val-bh-glow', setter: (k, v) => setBlackHoleParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'blackhole', key: 'intake', sliderId: 'tune-bh-intake', valId: 'val-bh-intake', setter: (k, v) => setBlackHoleParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'blackhole', key: 'spin', sliderId: 'tune-bh-spin', valId: 'val-bh-spin', setter: (k, v) => setBlackHoleParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'blackhole', key: 'particles', sliderId: 'tune-bh-particles', valId: 'val-bh-particles', setter: (k, v) => setBlackHoleParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'saturn', key: 'glow', sliderId: 'tune-sat-glow', valId: 'val-sat-glow', setter: (k, v) => setSaturnParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'saturn', key: 'ringOpacity', sliderId: 'tune-sat-ring', valId: 'val-sat-ring', setter: (k, v) => setSaturnParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'saturn', key: 'asteroidCount', sliderId: 'tune-sat-ast', valId: 'val-sat-ast', setter: (k, v) => setSaturnParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'saturn', key: 'spin', sliderId: 'tune-sat-spin', valId: 'val-sat-spin', setter: (k, v) => setSaturnParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'smoke', key: 'glow', sliderId: 'tune-smk-glow', valId: 'val-smk-glow', setter: (k, v) => setSmokeParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'smoke', key: 'density', sliderId: 'tune-smk-density', valId: 'val-smk-density', setter: (k, v) => setSmokeParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'smoke', key: 'speed', sliderId: 'tune-smk-speed', valId: 'val-smk-speed', setter: (k, v) => setSmokeParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'smoke', key: 'hue', sliderId: 'tune-smk-hue', valId: 'val-smk-hue', setter: (k, v) => setSmokeParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'smoke', key: 'hueSpread', sliderId: 'tune-smk-spread', valId: 'val-smk-spread', setter: (k, v) => setSmokeParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'tesseract', key: 'glow', sliderId: 'tune-tess-glow', valId: 'val-tess-glow', setter: (k, v) => setTesseractParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'tesseract', key: 'lineWidth', sliderId: 'tune-tess-width', valId: 'val-tess-width', setter: (k, v) => setTesseractParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'tesseract', key: 'speed', sliderId: 'tune-tess-speed', valId: 'val-tess-speed', setter: (k, v) => setTesseractParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'tesseract', key: 'layers', sliderId: 'tune-tess-layers', valId: 'val-tess-layers', setter: (k, v) => setTesseractParam(k as any, v), fmt: v => String(Math.round(v)) },
+      { mode: 'tron', key: 'speed', sliderId: 'tune-tron-speed', valId: 'val-tron-speed', setter: (k, v) => setTronParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'tron', key: 'glow', sliderId: 'tune-tron-glow', valId: 'val-tron-glow', setter: (k, v) => setTronParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'tron', key: 'tunnelWidth', sliderId: 'tune-tron-width', valId: 'val-tron-width', setter: (k, v) => setTronParam(k as any, v), fmt: v => v.toFixed(0) },
+      { mode: 'fireworks', key: 'glow', sliderId: 'tune-fw-glow', valId: 'val-fw-glow', setter: (k, v) => setFireworksParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'fireworks', key: 'launchRate', sliderId: 'tune-fw-rate', valId: 'val-fw-rate', setter: (k, v) => setFireworksParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'fireworks', key: 'gravity', sliderId: 'tune-fw-grav', valId: 'val-fw-grav', setter: (k, v) => setFireworksParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'brick', key: 'speed', sliderId: 'tune-brick-speed', valId: 'val-brick-speed', setter: (k, v) => setBrickParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'brick', key: 'glow', sliderId: 'tune-brick-glow', valId: 'val-brick-glow', setter: (k, v) => setBrickParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'brick', key: 'scale', sliderId: 'tune-brick-scale', valId: 'val-brick-scale', setter: (k, v) => setBrickParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'armillary', key: 'glow', sliderId: 'tune-arm-glow', valId: 'val-arm-glow', setter: (k, v) => setArmillaryParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'armillary', key: 'spin', sliderId: 'tune-arm-spin', valId: 'val-arm-spin', setter: (k, v) => setArmillaryParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'armillary', key: 'tilt', sliderId: 'tune-arm-tilt', valId: 'val-arm-tilt', setter: (k, v) => setArmillaryParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'armillary', key: 'stars', sliderId: 'tune-arm-stars', valId: 'val-arm-stars', setter: (k, v) => setArmillaryParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'stage', key: 'glow', sliderId: 'tune-stg-glow', valId: 'val-stg-glow', setter: (k, v) => setStageParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'stage', key: 'beams', sliderId: 'tune-stg-beams', valId: 'val-stg-beams', setter: (k, v) => setStageParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'stage', key: 'speed', sliderId: 'tune-stg-speed', valId: 'val-stg-speed', setter: (k, v) => setStageParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'stage', key: 'strobe', sliderId: 'tune-stg-strobe', valId: 'val-stg-strobe', setter: (k, v) => setStageParam(k as any, v), fmt: v => v.toFixed(2) },
+    ];
+    for (const item of applyAndSync) {
+      if (item.mode !== mode) continue;
+      const v = params[item.key];
+      if (v === undefined) continue;
+      item.setter(item.key, v);
+      const slider = $(item.sliderId) as HTMLInputElement | null;
+      const valEl = $(item.valId);
+      if (slider) slider.value = String(v);
+      if (valEl) valEl.textContent = item.fmt(v);
+    }
+  }
 
   // 左下角滑块同步到调参面板（setSensitivity 已在前面绑定，这里只同步 UI）
   sensSlider?.addEventListener('input', () => {

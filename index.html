@@ -319,6 +319,15 @@
         <option value="sphere">呼吸球</option>
         <option value="ring">频谱光环</option>
         <option value="particles">粒子云</option>
+        <option value="blackhole">黑洞（星际穿越）</option>
+        <option value="saturn">土星（行星+环带）</option>
+        <option value="smoke">烟雾</option>
+        <option value="tesseract">四维空间</option>
+        <option value="tron">光轮隧道</option>
+        <option value="fireworks">烟花夜空</option>
+        <option value="brick">掌机赛车</option>
+        <option value="armillary">浑天仪</option>
+        <option value="stage">舞台灯光秀</option>
       </select>
     </div>
     <div class="tune-row">
@@ -389,6 +398,183 @@
       <div class="tune-row-head"><label>垂直仰角</label><span class="tune-val" id="val-cam-ele">24°</span></div>
       <input type="range" id="tune-cam-ele" min="0.08" max="1.1" step="0.02" value="0.42" />
     </div>
+
+    <!-- ===== 黑洞专属调参 ===== -->
+    <div class="tune-row" data-viz="blackhole" style="display:none;border-top:1px solid rgba(255,255,255,0.1);padding-top:8px;margin-top:4px;">
+      <div class="tune-row-head"><label style="color:#ffaa55;">● 黑洞参数</label></div>
+    </div>
+    <div class="tune-row" data-viz="blackhole" style="display:none;">
+      <div class="tune-row-head"><label>亮度</label><span class="tune-val" id="val-bh-glow">0.50</span></div>
+      <input type="range" id="tune-bh-glow" min="0.1" max="1.5" step="0.05" value="0.5" />
+    </div>
+    <div class="tune-row" data-viz="blackhole" style="display:none;">
+      <div class="tune-row-head"><label>能量弧活跃度</label><span class="tune-val" id="val-bh-intake">1.00</span></div>
+      <input type="range" id="tune-bh-intake" min="0" max="3" step="0.1" value="1.0" />
+    </div>
+    <div class="tune-row" data-viz="blackhole" style="display:none;">
+      <div class="tune-row-head"><label>盘旋转</label><span class="tune-val" id="val-bh-spin">1.00</span></div>
+      <input type="range" id="tune-bh-spin" min="0" max="3" step="0.1" value="1.0" />
+    </div>
+    <div class="tune-row" data-viz="blackhole" style="display:none;">
+      <div class="tune-row-head"><label>星空密度</label><span class="tune-val" id="val-bh-particles">1.00</span></div>
+      <input type="range" id="tune-bh-particles" min="0" max="1" step="0.05" value="1.0" />
+    </div>
+
+    <!-- ===== 土星专属调参 ===== -->
+    <div class="tune-row" data-viz="saturn" style="display:none;border-top:1px solid rgba(255,255,255,0.1);padding-top:8px;margin-top:4px;">
+      <div class="tune-row-head"><label style="color:#ffcc77;">● 土星参数</label></div>
+    </div>
+    <div class="tune-row" data-viz="saturn" style="display:none;">
+      <div class="tune-row-head"><label>亮度</label><span class="tune-val" id="val-sat-glow">0.60</span></div>
+      <input type="range" id="tune-sat-glow" min="0.1" max="1.5" step="0.05" value="0.6" />
+    </div>
+    <div class="tune-row" data-viz="saturn" style="display:none;">
+      <div class="tune-row-head"><label>光环不透明度</label><span class="tune-val" id="val-sat-ring">0.70</span></div>
+      <input type="range" id="tune-sat-ring" min="0" max="1" step="0.05" value="0.7" />
+    </div>
+    <div class="tune-row" data-viz="saturn" style="display:none;">
+      <div class="tune-row-head"><label>小行星数量</label><span class="tune-val" id="val-sat-ast">1.00</span></div>
+      <input type="range" id="tune-sat-ast" min="0" max="1" step="0.05" value="1.0" />
+    </div>
+    <div class="tune-row" data-viz="saturn" style="display:none;">
+      <div class="tune-row-head"><label>旋转速度</label><span class="tune-val" id="val-sat-spin">1.00</span></div>
+      <input type="range" id="tune-sat-spin" min="0" max="3" step="0.1" value="1.0" />
+    </div>
+
+    <!-- ===== 烟雾专属调参 ===== -->
+    <div class="tune-row" data-viz="smoke" style="display:none;border-top:1px solid rgba(255,255,255,0.1);padding-top:8px;margin-top:4px;">
+      <div class="tune-row-head"><label style="color:#88aaff;">● 烟雾参数</label></div>
+    </div>
+    <div class="tune-row" data-viz="smoke" style="display:none;">
+      <div class="tune-row-head"><label>亮度</label><span class="tune-val" id="val-smk-glow">1.50</span></div>
+      <input type="range" id="tune-smk-glow" min="0.3" max="3" step="0.1" value="1.5" />
+    </div>
+    <div class="tune-row" data-viz="smoke" style="display:none;">
+      <div class="tune-row-head"><label>密度</label><span class="tune-val" id="val-smk-density">1.00</span></div>
+      <input type="range" id="tune-smk-density" min="0.1" max="1" step="0.05" value="1.0" />
+    </div>
+    <div class="tune-row" data-viz="smoke" style="display:none;">
+      <div class="tune-row-head"><label>上升速度</label><span class="tune-val" id="val-smk-speed">1.00</span></div>
+      <input type="range" id="tune-smk-speed" min="0.2" max="3" step="0.1" value="1.0" />
+    </div>
+    <div class="tune-row" data-viz="smoke" style="display:none;">
+      <div class="tune-row-head"><label>色相</label><span class="tune-val" id="val-smk-hue">0.00</span></div>
+      <input type="range" id="tune-smk-hue" min="0" max="1" step="0.02" value="0" />
+    </div>
+    <div class="tune-row" data-viz="smoke" style="display:none;">
+      <div class="tune-row-head"><label>双色色相差</label><span class="tune-val" id="val-smk-spread">0.15</span></div>
+      <input type="range" id="tune-smk-spread" min="0" max="0.5" step="0.01" value="0.15" />
+    </div>
+
+    <!-- ===== 四维空间专属调参 ===== -->
+    <div class="tune-row" data-viz="tesseract" style="display:none;border-top:1px solid rgba(255,255,255,0.1);padding-top:8px;margin-top:4px;">
+      <div class="tune-row-head"><label style="color:#66ccff;">● 四维空间参数</label></div>
+    </div>
+    <div class="tune-row" data-viz="tesseract" style="display:none;">
+      <div class="tune-row-head"><label>亮度</label><span class="tune-val" id="val-tess-glow">1.00</span></div>
+      <input type="range" id="tune-tess-glow" min="0.3" max="2" step="0.05" value="1.0" />
+    </div>
+    <div class="tune-row" data-viz="tesseract" style="display:none;">
+      <div class="tune-row-head"><label>线宽</label><span class="tune-val" id="val-tess-width">0.08</span></div>
+      <input type="range" id="tune-tess-width" min="0.02" max="0.3" step="0.01" value="0.08" />
+    </div>
+    <div class="tune-row" data-viz="tesseract" style="display:none;">
+      <div class="tune-row-head"><label>旋转速度</label><span class="tune-val" id="val-tess-speed">0.30</span></div>
+      <input type="range" id="tune-tess-speed" min="0" max="2" step="0.05" value="0.3" />
+    </div>
+    <div class="tune-row" data-viz="tesseract" style="display:none;">
+      <div class="tune-row-head"><label>嵌套层数</label><span class="tune-val" id="val-tess-layers">3</span></div>
+      <input type="range" id="tune-tess-layers" min="1" max="5" step="1" value="3" />
+    </div>
+
+    <div class="tune-row" data-viz="tron" style="display:none;border-top:1px solid rgba(255,255,255,0.1);padding-top:8px;margin-top:4px;">
+      <div class="tune-row-head"><label style="color:#00ddff;">● 光轮隧道参数</label></div>
+    </div>
+    <div class="tune-row" data-viz="tron" style="display:none;">
+      <div class="tune-row-head"><label>基础车速</label><span class="tune-val" id="val-tron-speed">1.00</span></div>
+      <input type="range" id="tune-tron-speed" min="0" max="3" step="0.05" value="1.0" />
+    </div>
+    <div class="tune-row" data-viz="tron" style="display:none;">
+      <div class="tune-row-head"><label>亮度</label><span class="tune-val" id="val-tron-glow">1.00</span></div>
+      <input type="range" id="tune-tron-glow" min="0.2" max="2" step="0.05" value="1.0" />
+    </div>
+    <div class="tune-row" data-viz="tron" style="display:none;">
+      <div class="tune-row-head"><label>隧道宽度</label><span class="tune-val" id="val-tron-width">14</span></div>
+      <input type="range" id="tune-tron-width" min="8" max="20" step="1" value="14" />
+    </div>
+
+    <div class="tune-row" data-viz="fireworks" style="display:none;border-top:1px solid rgba(255,255,255,0.1);padding-top:8px;margin-top:4px;">
+      <div class="tune-row-head"><label style="color:#ffaa44;">● 烟花夜空参数</label></div>
+    </div>
+    <div class="tune-row" data-viz="fireworks" style="display:none;">
+      <div class="tune-row-head"><label>亮度</label><span class="tune-val" id="val-fw-glow">1.00</span></div>
+      <input type="range" id="tune-fw-glow" min="0.2" max="2" step="0.05" value="1.0" />
+    </div>
+    <div class="tune-row" data-viz="fireworks" style="display:none;">
+      <div class="tune-row-head"><label>发射频率</label><span class="tune-val" id="val-fw-rate">1.00</span></div>
+      <input type="range" id="tune-fw-rate" min="0.1" max="3" step="0.05" value="1.0" />
+    </div>
+    <div class="tune-row" data-viz="fireworks" style="display:none;">
+      <div class="tune-row-head"><label>重力</label><span class="tune-val" id="val-fw-grav">1.00</span></div>
+      <input type="range" id="tune-fw-grav" min="0.1" max="2" step="0.05" value="1.0" />
+    </div>
+
+    <div class="tune-row" data-viz="brick" style="display:none;border-top:1px solid rgba(255,255,255,0.1);padding-top:8px;margin-top:4px;">
+      <div class="tune-row-head"><label style="color:#8fae5c;">● 掌机赛车参数</label></div>
+    </div>
+    <div class="tune-row" data-viz="brick" style="display:none;">
+      <div class="tune-row-head"><label>速度</label><span class="tune-val" id="val-brick-speed">1.00</span></div>
+      <input type="range" id="tune-brick-speed" min="0.5" max="2.5" step="0.05" value="1.0" />
+    </div>
+    <div class="tune-row" data-viz="brick" style="display:none;">
+      <div class="tune-row-head"><label>亮度</label><span class="tune-val" id="val-brick-glow">1.00</span></div>
+      <input type="range" id="tune-brick-glow" min="0.2" max="2" step="0.05" value="1.0" />
+    </div>
+    <div class="tune-row" data-viz="brick" style="display:none;">
+      <div class="tune-row-head"><label>屏幕大小</label><span class="tune-val" id="val-brick-scale">1.00</span></div>
+      <input type="range" id="tune-brick-scale" min="0.6" max="1.4" step="0.05" value="1.0" />
+    </div>
+
+    <div class="tune-row" data-viz="armillary" style="display:none;border-top:1px solid rgba(255,255,255,0.1);padding-top:8px;margin-top:4px;">
+      <div class="tune-row-head"><label style="color:#d8b24c;">● 浑天仪参数</label></div>
+    </div>
+    <div class="tune-row" data-viz="armillary" style="display:none;">
+      <div class="tune-row-head"><label>亮度</label><span class="tune-val" id="val-arm-glow">1.00</span></div>
+      <input type="range" id="tune-arm-glow" min="0.2" max="2" step="0.05" value="1.0" />
+    </div>
+    <div class="tune-row" data-viz="armillary" style="display:none;">
+      <div class="tune-row-head"><label>环带转速</label><span class="tune-val" id="val-arm-spin">1.00</span></div>
+      <input type="range" id="tune-arm-spin" min="0" max="3" step="0.05" value="1.0" />
+    </div>
+    <div class="tune-row" data-viz="armillary" style="display:none;">
+      <div class="tune-row-head"><label>黄道摆动</label><span class="tune-val" id="val-arm-tilt">1.00</span></div>
+      <input type="range" id="tune-arm-tilt" min="0" max="2" step="0.05" value="1.0" />
+    </div>
+    <div class="tune-row" data-viz="armillary" style="display:none;">
+      <div class="tune-row-head"><label>星空数量</label><span class="tune-val" id="val-arm-stars">1.00</span></div>
+      <input type="range" id="tune-arm-stars" min="0" max="1" step="0.05" value="1.0" />
+    </div>
+
+    <div class="tune-row" data-viz="stage" style="display:none;border-top:1px solid rgba(255,255,255,0.1);padding-top:8px;margin-top:4px;">
+      <div class="tune-row-head"><label style="color:#e85a8a;">● 舞台灯光秀参数</label></div>
+    </div>
+    <div class="tune-row" data-viz="stage" style="display:none;">
+      <div class="tune-row-head"><label>亮度</label><span class="tune-val" id="val-stg-glow">1.00</span></div>
+      <input type="range" id="tune-stg-glow" min="0.2" max="2" step="0.05" value="1.0" />
+    </div>
+    <div class="tune-row" data-viz="stage" style="display:none;">
+      <div class="tune-row-head"><label>灯数量</label><span class="tune-val" id="val-stg-beams">1.00</span></div>
+      <input type="range" id="tune-stg-beams" min="0.5" max="1" step="0.05" value="1.0" />
+    </div>
+    <div class="tune-row" data-viz="stage" style="display:none;">
+      <div class="tune-row-head"><label>扫频速度</label><span class="tune-val" id="val-stg-speed">1.00</span></div>
+      <input type="range" id="tune-stg-speed" min="0" max="3" step="0.05" value="1.0" />
+    </div>
+    <div class="tune-row" data-viz="stage" style="display:none;">
+      <div class="tune-row-head"><label>频闪强度</label><span class="tune-val" id="val-stg-strobe">1.00</span></div>
+      <input type="range" id="tune-stg-strobe" min="0" max="1" step="0.05" value="1.0" />
+    </div>
+
     <button class="tune-reset" id="tune-reset-btn">重置为默认</button>
   </div>
 
