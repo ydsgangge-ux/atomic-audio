@@ -161,18 +161,16 @@ varying vec3 vNormal;
 varying vec3 vViewDir;
 varying vec2 vUv;
 void main() {
-  // 银灰不锈钢：强菲涅尔边缘高光 + 纵向反光带
+  // 银灰不锈钢：菲涅尔边缘高光（亮度控制在 1.0 以内，避免触发 bloom 泛光）
   float fres = 1.0 - abs(dot(vNormal, vViewDir));
-  fres = pow(fres, 1.5);
-  // 沿圆柱周向的强反光带（uv.x 是周向，模拟环境光在金属上的反射）
+  fres = pow(fres, 3.0);
+  // 沿圆柱周向的反光带
   float band = abs(fract(vUv.x * 6.0) - 0.5);
-  float bandLight = smoothstep(0.25, 0.0, band);
+  float bandLight = smoothstep(0.35, 0.0, band);
   // 沿杆身纵向的细高光线
   float stripe = smoothstep(0.48, 0.5, abs(fract(vUv.y * 20.0) - 0.5)) * 0.1;
-  // 基础银灰 + 菲涅尔边缘亮 + 周向反光
-  vec3 col = uColor * (0.4 + stripe);
-  col += vec3(1.0) * fres * 0.6;       // 边缘强高光（银白色）
-  col += vec3(1.0) * bandLight * 0.5;  // 周向反光（银白色）
+  // 总亮度不超过 0.85，不触发 bloom
+  vec3 col = uColor * (0.45 + stripe + fres * 0.2 + bandLight * 0.15);
   gl_FragColor = vec4(col, 1.0);
 }
 `;
@@ -213,8 +211,8 @@ export function initVizFlag(): void {
 
   // 保存相机状态，调整到适合观看升旗的角度（拉远 + 抬高仰角，确保旗面在视野内）
   savedCam = { distance: camState.distance, azimuth: camState.azimuth, elevation: camState.elevation, autoSpin: camState.autoSpin };
-  camState.distance = 42;
-  camState.elevation = 0.28;
+  camState.distance = 45;
+  camState.elevation = 0.55;  // 抬高仰角，让相机往上看旗面
   camState.autoSpin = 0;
 
   // 1. 广场地面（大平面，看不到边缘，纯网格无波纹）
@@ -263,7 +261,7 @@ export function initVizFlag(): void {
     vertexShader: poleVS,
     fragmentShader: poleFS,
   });
-  const POLE_HEIGHT = 22;
+  const POLE_HEIGHT = 28;
   const pole = new THREE.Mesh(
     new THREE.CylinderGeometry(0.18, 0.22, POLE_HEIGHT, 32),
     poleMat
@@ -279,8 +277,8 @@ export function initVizFlag(): void {
   group.add(ball);
 
   // 4. 红旗（纯红，无五角星，加大尺寸）
-  const flagW = 9 * VIZ_FLAG_PARAMS.flagSize;   // 6 → 9
-  const flagH = 6 * VIZ_FLAG_PARAMS.flagSize;   // 4 → 6
+  const flagW = 9 * VIZ_FLAG_PARAMS.flagSize;
+  const flagH = 6 * VIZ_FLAG_PARAMS.flagSize;
   const flagSegX = Math.max(64, Math.floor(120 * qa.segmentsMul));
   const flagSegY = Math.max(40, Math.floor(80 * qa.segmentsMul));
   const flagGeo = new THREE.PlaneGeometry(flagW, flagH, flagSegX, flagSegY);
@@ -302,8 +300,8 @@ export function initVizFlag(): void {
     side: THREE.DoubleSide,
   });
   flagMesh = new THREE.Mesh(flagGeo, flagMat);
-  // 旗面顶部对齐旗杆顶部下方一点，左边缘贴旗杆
-  flagMesh.position.set(0, 1.4 + POLE_HEIGHT - flagH / 2 - 0.5, 0);
+  // 旗面顶部对齐旗杆顶部下方一点
+  flagMesh.position.set(0, 1.4 + POLE_HEIGHT - flagH / 2 - 0.3, 0);
   group.add(flagMesh);
 
   // 5. 远景装饰光点（氛围）
