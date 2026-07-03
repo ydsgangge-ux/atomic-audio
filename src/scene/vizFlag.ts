@@ -16,7 +16,7 @@
  * 调参：glow / flagSize / waveAmp / spin
  */
 import * as THREE from 'three';
-import { scene } from './sceneSetup.js';
+import { scene, camState } from './sceneSetup.js';
 import { currentTheme } from './themes.js';
 import { currentVizQualityAdapt } from './config.js';
 
@@ -40,6 +40,8 @@ let flagMesh: THREE.Mesh | null = null;
 let plazaMat: THREE.ShaderMaterial | null = null;
 let poleMat: THREE.ShaderMaterial | null = null;
 let podiumMat: THREE.ShaderMaterial | null = null;
+// 保存切换前的相机状态，dispose 时恢复
+let savedCam: { distance: number; azimuth: number; elevation: number; autoSpin: number } | null = null;
 
 /* ───────── 旗面 shader（自然风吹：行进波 + 多频叠加 + 鞭子效应） ───────── */
 // 旗面沿 +x 方向展开（uv.x=0 在旗杆侧固定，uv.x=1 在自由端摆动最大）
@@ -208,6 +210,12 @@ export function initVizFlag(): void {
   group = new THREE.Group();
   const theme = currentTheme();
   const qa = currentVizQualityAdapt();
+
+  // 保存相机状态，调整到适合观看升旗的角度（拉远 + 抬高仰角，确保旗面在视野内）
+  savedCam = { distance: camState.distance, azimuth: camState.azimuth, elevation: camState.elevation, autoSpin: camState.autoSpin };
+  camState.distance = 42;
+  camState.elevation = 0.28;
+  camState.autoSpin = 0;
 
   // 1. 广场地面（大平面，看不到边缘，纯网格无波纹）
   plazaMat = new THREE.ShaderMaterial({
@@ -393,5 +401,13 @@ export function disposeVizFlag(): void {
     plazaMat = null;
     poleMat = null;
     podiumMat = null;
+  }
+  // 恢复相机状态
+  if (savedCam) {
+    camState.distance = savedCam.distance;
+    camState.azimuth = savedCam.azimuth;
+    camState.elevation = savedCam.elevation;
+    camState.autoSpin = savedCam.autoSpin;
+    savedCam = null;
   }
 }
