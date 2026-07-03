@@ -8,8 +8,9 @@
  *   low      — 1080p / 144 网格 / 关后处理 / 像素比 0.75（核显也能跑）
  *   medium   — 1080p / 200 网格 / bloom 弱 / 像素比 1.0
  *   high     — 原生   / 288 网格 / bloom 中 / 像素比 1.0（默认）
- *   ultra    — 原生   / 360 网格 / bloom 强 + 色差 / 像素比 1.5（压榨显卡）
- *   insane   — 5K渲染 / 600 网格 / bloom 极限 + 色差 + 暗角 / 像素比 2.5（压榨极限，SSAO 已移除避免细柱子过黑）
+ *   ultra    — 原生   / 360 网格 / bloom 精致(阈值高、半径紧) + 色差 / 像素比 1.5（压榨显卡）
+ *   insane   — 5K渲染 / 600 网格 / bloom 精致 + 色差 + 暗角 / 像素比 2.5（压榨极限）
+ * 注意：发烧档不靠堆 bloom 强度（会发白糊掉），而是提高阈值+收紧半径，只让真正高光元素发光，保留质感与细节
  */
 
 export type QualityLevel = 'low' | 'medium' | 'high' | 'ultra' | 'insane';
@@ -95,9 +96,9 @@ export const QUALITY_PRESETS: Record<QualityLevel, QualityPreset> = {
     spacing: 0.30,
     barW: 0.22,
     postFX: true,
-    bloomStrength: 1.2,
-    bloomRadius: 0.8,
-    bloomThreshold: 0.45,
+    bloomStrength: 0.85,
+    bloomRadius: 0.45,
+    bloomThreshold: 0.62,
     chromaticAberration: true,
     grain: 0,
     fftSize: 4096,
@@ -110,9 +111,9 @@ export const QUALITY_PRESETS: Record<QualityLevel, QualityPreset> = {
     spacing: 0.18,
     barW: 0.13,
     postFX: true,
-    bloomStrength: 1.8,
-    bloomRadius: 1.2,
-    bloomThreshold: 0.35,
+    bloomStrength: 0.95,
+    bloomRadius: 0.5,
+    bloomThreshold: 0.68,
     chromaticAberration: true,
     grain: 0,
     fftSize: 8192,
