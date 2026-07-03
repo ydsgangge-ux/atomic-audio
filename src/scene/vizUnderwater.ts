@@ -31,38 +31,6 @@ export const VIZ_UW_PARAMS: UnderwaterParams = {
 
 let group: THREE.Group | null = null;
 
-/* ───────── 光柱 caustics ───────── */
-let causticsMat: THREE.ShaderMaterial | null = null;
-const causticsVS = `
-varying vec2 vUv;
-void main() {
-  vUv = uv;
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-}
-`;
-const causticsFS = `
-uniform float uTime;
-uniform float uMid;
-uniform vec3 uColor;
-varying vec2 vUv;
-float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-float noise(vec2 p){
-  vec2 i = floor(p); vec2 f = fract(p);
-  f = f*f*(3.0-2.0*f);
-  return mix(mix(hash(i), hash(i+vec2(1,0)), f.x),
-             mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), f.x), f.y);
-}
-void main(){
-  float v = vUv.y;
-  vec2 uv = vUv * 3.0;
-  float n = noise(uv + uTime * 0.3) * 0.6 + noise(uv * 2.0 - uTime * 0.2) * 0.4;
-  float ray = smoothstep(0.0, 0.4, v) * smoothstep(1.0, 0.5, v);
-  vec3 col = uColor * n * ray * (0.6 + uMid * 0.6);
-  float alpha = ray * (0.15 + n * 0.2);
-  gl_FragColor = vec4(col, alpha);
-}
-`;
-
 /* ───────── 鱼 shader ───────── */
 const fishVS = `
 uniform float uTime;
@@ -81,17 +49,18 @@ void main() {
   float cz = sin(ang) * aRadius;
   float cy = aYBase + sin(uTime * 0.8 + aPhase) * 1.5;
   vec3 pos = position * aSize;
-  // 摆尾（沿鱼身长度的 y 方向扭动）
-  pos.x += sin(uTime * 6.0 + aPhase + position.y * 2.0) * 0.2 * smoothstep(0.0, -0.6, position.y);
-  // 朝向运动方向
-  float facing = -ang + 1.5708;
+  // 摆尾（沿鱼身长度的 x 方向扭动，鱼头 +x 鱼尾 -x）
+  pos.z += sin(uTime * 6.0 + aPhase + position.x * 3.0) * 0.25 * smoothstep(0.0, -0.6, position.x);
+  // 朝向运动方向（切线方向）
+  // 运动方向 d/dang(cos* r, sin* r) = (-sin, cos)，鱼头 +x 朝运动方向需旋转 ang + 90°
+  float facing = ang + 1.5708;
   float s = sin(facing); float c = cos(facing);
   vec3 rotated = vec3(pos.x * c - pos.z * s, pos.y, pos.x * s + pos.z * c);
   vec3 worldPos = vec3(cx, cy, cz) + rotated;
   vec4 mv = modelViewMatrix * vec4(worldPos, 1.0);
   vNormal = normalize(normalMatrix * normal);
   vViewDir = normalize(-mv.xyz);
-  vHead = position.y; // 鱼头 +y，鱼尾 -y
+  vHead = position.x; // 鱼头 +x，鱼尾 -x
   gl_Position = projectionMatrix * mv;
 }
 `;
@@ -178,48 +147,46 @@ function spawnBubble(x: number, z: number, big: boolean, intensity: number): voi
     bVel[i * 3] = (Math.random() - 0.5) * 0.3;
     bVel[i * 3 + 1] = 1.0 + Math.random() * 0.5;
     bVel[i * 3 + 2] = (Math.random() - 0.5) * 0.3;
-    bSize[i] = 2.0 + Math.random() * 1.5 * intensity; // 增大气泡尺寸
+    bSize[i] = 4.0 + Math.random() * 2.0 * intensity; // 大气泡比鱼大（鱼身长≈1.6*aSize）
     bMaxLife[i] = 6.0 + Math.random() * 2.0;
   } else {
     bVel[i * 3] = (Math.random() - 0.5) * 0.5;
     bVel[i * 3 + 1] = 2.0 + Math.random() * 1.5;
     bVel[i * 3 + 2] = (Math.random() - 0.5) * 0.5;
-    bSize[i] = 0.5 + Math.random() * 0.4; // 小气泡也增大
+    bSize[i] = 1.0 + Math.random() * 0.7; // 小气泡约鱼的一半大
     bMaxLife[i] = 3.0 + Math.random() * 1.5;
   }
   bLife[i] = bMaxLife[i];
   bAlpha[i] = 0.0;
 }
 
-/** 构建鱼形几何体（纺锤身体 + 三角尾鳍），沿 y 轴朝向，头 +y */
+/** 构建鱼形几何体（纺锤身体 + 三角尾鳍），沿 x 轴朝向，头 +x */
 function buildFishGeometry(): THREE.BufferGeometry {
   const geo = new THREE.BufferGeometry();
-  // 鱼身：流线型，用多段截面（沿 y 从头到尾）
+  // 鱼身：流线型，沿 x 轴从头(+0.6)到尾根(-0.6)
   const segments = 8;
   const radialSeg = 8;
   const positions: number[] = [];
   const normals: number[] = [];
   const indices: number[] = [];
 
-  // 鱼身轮廓函数（y 从 0.6 头到 -0.6 尾根，半径随 y 变化）
-  const bodyRadius = (y: number): number => {
-    // 头部圆钝，中间最宽，尾部收窄
-    const t = (0.6 - y) / 1.2; // 0=头, 1=尾根
+  // 鱼身轮廓函数（x 从 0.6 头到 -0.6 尾根，半径随 x 变化）
+  const bodyRadius = (x: number): number => {
+    const t = (0.6 - x) / 1.2; // 0=头, 1=尾根
     return Math.sin(t * Math.PI) * 0.25 * (1.0 - t * 0.3);
   };
 
   for (let i = 0; i <= segments; i++) {
-    const y = 0.6 - (i / segments) * 1.2;
-    const r = bodyRadius(y);
+    const x = 0.6 - (i / segments) * 1.2;
+    const r = bodyRadius(x);
     for (let j = 0; j <= radialSeg; j++) {
       const ang = (j / radialSeg) * Math.PI * 2;
-      const px = Math.cos(ang) * r;
-      const pz = Math.sin(ang) * r * 0.4; // 扁平（侧面宽，正面窄）
-      positions.push(px, y, pz);
-      normals.push(Math.cos(ang), 0, Math.sin(ang));
+      const py = Math.cos(ang) * r;
+      const pz = Math.sin(ang) * r * 0.4; // 侧扁鱼形
+      positions.push(x, py, pz);
+      normals.push(0, Math.cos(ang), Math.sin(ang));
     }
   }
-  // 身体索引
   for (let i = 0; i < segments; i++) {
     for (let j = 0; j < radialSeg; j++) {
       const a = i * (radialSeg + 1) + j;
@@ -230,29 +197,27 @@ function buildFishGeometry(): THREE.BufferGeometry {
     }
   }
 
-  // 尾鳍：三角形（在 y = -0.6 到 -1.0）
+  // 尾鳍：三角形（在 x = -0.6 到 -1.0）
   const tailStart = positions.length / 3;
-  // 尾根中心点
-  positions.push(0, -0.6, 0);
-  normals.push(0, -1, 0);
-  // 尾鳍四个角（上下左右展开成扇形）
-  positions.push(0.4, -1.0, 0);   // 右
-  normals.push(0, -1, 0);
-  positions.push(0, -0.95, 0.15); // 上右
-  normals.push(0, -1, 0);
-  positions.push(0, -0.95, -0.15);// 下右
-  normals.push(0, -1, 0);
-  positions.push(-0.4, -1.0, 0);  // 左
-  normals.push(0, -1, 0);
-  positions.push(0, -0.95, 0.15); // 上左
-  normals.push(0, -1, 0);
-  positions.push(0, -0.95, -0.15);// 下左
-  normals.push(0, -1, 0);
-  // 右半尾鳍
+  positions.push(-0.6, 0, 0);      // 尾根中心
+  normals.push(-1, 0, 0);
+  positions.push(-1.0, 0.4, 0);    // 上
+  normals.push(-1, 0, 0);
+  positions.push(-0.95, 0, 0.15);  // 上右
+  normals.push(-1, 0, 0);
+  positions.push(-0.95, 0, -0.15); // 下右
+  normals.push(-1, 0, 0);
+  positions.push(-1.0, -0.4, 0);   // 下
+  normals.push(-1, 0, 0);
+  positions.push(-0.95, 0, 0.15);  // 上左
+  normals.push(-1, 0, 0);
+  positions.push(-0.95, 0, -0.15); // 下左
+  normals.push(-1, 0, 0);
+  // 上半尾鳍
   indices.push(tailStart, tailStart + 1, tailStart + 2);
   indices.push(tailStart, tailStart + 2, tailStart + 3);
   indices.push(tailStart, tailStart + 3, tailStart + 1);
-  // 左半尾鳍
+  // 下半尾鳍
   indices.push(tailStart, tailStart + 5, tailStart + 4);
   indices.push(tailStart, tailStart + 6, tailStart + 5);
   indices.push(tailStart, tailStart + 4, tailStart + 6);
@@ -270,23 +235,7 @@ export function initVizUnderwater(): void {
   const theme = currentTheme();
   const qa = currentVizQualityAdapt();
 
-  // 1. 光柱
-  causticsMat = new THREE.ShaderMaterial({
-    uniforms: {
-      uTime: { value: 0 },
-      uMid: { value: 0 },
-      uColor: { value: theme.uCoolCore.clone().multiplyScalar(2.0) },
-    },
-    vertexShader: causticsVS,
-    fragmentShader: causticsFS,
-    transparent: true,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-    blending: THREE.AdditiveBlending,
-  });
-  const caustics = new THREE.Mesh(new THREE.PlaneGeometry(50, 20), causticsMat);
-  caustics.position.set(0, 5, -5);
-  group.add(caustics);
+  // 光柱 caustics（用户反馈中间平面突兀，已移除）
 
   // 2. 鱼群（InstancedBufferGeometry）
   const baseFishGeo = buildFishGeometry();
@@ -295,7 +244,7 @@ export function initVizUnderwater(): void {
   fishGeo.setAttribute('position', baseFishGeo.attributes.position);
   fishGeo.setAttribute('normal', baseFishGeo.attributes.normal);
 
-  activeFishCount = Math.max(10, Math.floor(MAX_FISH * qa.particlesMul * VIZ_UW_PARAMS.fishCount));
+  activeFishCount = Math.max(8, Math.floor(MAX_FISH * 0.4 * qa.particlesMul * VIZ_UW_PARAMS.fishCount));
   const aPhase = new Float32Array(MAX_FISH);
   const aSize = new Float32Array(MAX_FISH);
   const aOffset = new Float32Array(MAX_FISH);
@@ -304,7 +253,7 @@ export function initVizUnderwater(): void {
   const aSpeed = new Float32Array(MAX_FISH);
   for (let i = 0; i < MAX_FISH; i++) {
     aPhase[i] = Math.random() * Math.PI * 2;
-    aSize[i] = 0.8 + Math.random() * 1.0; // 增大鱼尺寸
+    aSize[i] = 1.2 + Math.random() * 1.0; // 鱼尺寸（身长约 1.6*aSize）
     aOffset[i] = Math.random() * Math.PI * 2;
     aRadius[i] = 4 + Math.random() * 10;
     aYBase[i] = -3 + Math.random() * 8;
@@ -375,9 +324,9 @@ export function initVizUnderwater(): void {
   const totalBubbles = Math.floor(MAX_BUBBLES * qa.particlesMul * VIZ_UW_PARAMS.bubbleCount);
   bubbleGeo.setDrawRange(0, totalBubbles);
 
-  // 5. 冒泡点
+  // 5. 冒泡点（至少 10 处）
   emitters = [];
-  const emCount = Math.max(4, Math.floor(8 * VIZ_UW_PARAMS.bubbleCount));
+  const emCount = Math.max(10, Math.floor(14 * VIZ_UW_PARAMS.bubbleCount));
   for (let i = 0; i < emCount; i++) {
     const ang = Math.random() * Math.PI * 2;
     const r = 2 + Math.random() * 14;
@@ -399,10 +348,6 @@ export function updateVizUnderwater(
   const bass = data.subBass + data.bass;
   const treble = data.brilliance;
 
-  if (causticsMat) {
-    causticsMat.uniforms.uTime.value = t;
-    causticsMat.uniforms.uMid.value = data.mid + data.highMid;
-  }
   if (fishMat) {
     fishMat.uniforms.uTime.value = t * VIZ_UW_PARAMS.speed;
   }
@@ -444,10 +389,10 @@ export function updateVizUnderwater(
     bPos[i * 3] += bVel[i * 3] * dts + Math.sin(t * 2.0 + i) * 0.15 * dts;
     bPos[i * 3 + 1] += bVel[i * 3 + 1] * dts;
     bPos[i * 3 + 2] += bVel[i * 3 + 2] * dts + Math.cos(t * 1.7 + i) * 0.15 * dts;
-    if (bSize[i] > 1.5) bSize[i] += dts * 0.2; // 大气泡上升膨胀
+    if (bSize[i] > 3.0) bSize[i] += dts * 0.3; // 大气泡上升膨胀
     const fadeIn = Math.min(1, (bMaxLife[i] - bLife[i]) * 3);
     const fadeOut = Math.min(1, (WATER_TOP - bPos[i * 3 + 1]) * 0.5);
-    bAlpha[i] = fadeIn * Math.max(0, fadeOut) * (bSize[i] > 1.5 ? 0.9 : 0.7);
+    bAlpha[i] = fadeIn * Math.max(0, fadeOut) * (bSize[i] > 3.0 ? 0.9 : 0.7);
     if (bPos[i * 3 + 1] > WATER_TOP || bLife[i] <= 0) {
       bLife[i] = 0;
       bAlpha[i] = 0;
@@ -475,7 +420,7 @@ export function setUnderwaterParam(key: keyof UnderwaterParams, value: number): 
     if (bubbleGeo) bubbleGeo.setDrawRange(0, total);
     // 重建冒泡点
     emitters = [];
-    const emCount = Math.max(4, Math.floor(8 * value));
+    const emCount = Math.max(10, Math.floor(14 * value));
     for (let i = 0; i < emCount; i++) {
       const ang = Math.random() * Math.PI * 2;
       const r = 2 + Math.random() * 14;
@@ -486,7 +431,6 @@ export function setUnderwaterParam(key: keyof UnderwaterParams, value: number): 
 
 export function applyThemeToVizUnderwater(): void {
   const theme = currentTheme();
-  if (causticsMat) causticsMat.uniforms.uColor.value.copy(theme.uCoolCore).multiplyScalar(2.0);
   if (fishMat) {
     fishMat.uniforms.uColorA.value.copy(theme.uWarmCore).multiplyScalar(2.0);
     fishMat.uniforms.uColorB.value.copy(theme.uWarmEdge).multiplyScalar(1.5);
@@ -507,7 +451,6 @@ export function disposeVizUnderwater(): void {
       }
     });
     group = null;
-    causticsMat = null;
     fishMat = null;
     fishMesh = null;
     fishGeo = null;
