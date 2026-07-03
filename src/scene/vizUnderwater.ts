@@ -2,10 +2,11 @@
  * vizUnderwater.ts — 海底场景可视化
  *
  * 视觉：
- * - 暗蓝水下环境 + 上方光柱 caustics
+ * - 暗蓝水下环境
  * - 鱼群：纺锤身体 + 三角尾鳍（InstancedMesh），沿圆周游动 + 摆尾
  * - 海底礁石轮廓
  * - 气泡：低音鼓点→大气泡(一个一个冒)，高频→小气泡串(一串串冒)
+ * - 气泡循环重生（从冒泡点持续冒出），上升速度跟随音乐强度
  *
  * 调参：glow / fishCount / bubbleCount / speed
  * 注意：改变数量不 reload（避免死循环），动态调整 instanceCount/drawRange
@@ -75,10 +76,10 @@ void main(){
   // 鱼头亮，鱼尾暗
   float headLight = smoothstep(-0.6, 0.6, vHead);
   vec3 col = mix(uColorB, uColorA, headLight);
-  // 菲涅尔边缘光
+  // 菲涅尔边缘光（轻微）
   float fres = 1.0 - abs(dot(vNormal, vViewDir));
-  col += uColorA * pow(fres, 2.0) * 0.5;
-  col *= uGlow * 1.3;
+  col += uColorA * pow(fres, 2.0) * 0.25;
+  col *= uGlow * 0.6;
   gl_FragColor = vec4(col, 1.0);
 }
 `;
@@ -335,6 +336,18 @@ export function initVizUnderwater(): void {
 
   group.position.set(0, 0, 0);
   scene.add(group);
+
+  // 预填充气泡：让画面立即有气泡，分散在不同高度
+  const preFill = Math.min(totalBubbles, Math.floor(totalBubbles * 0.5));
+  for (let i = 0; i < preFill && emitters.length > 0; i++) {
+    const em = emitters[Math.floor(Math.random() * emitters.length)];
+    spawnBubble(em.x, em.z, Math.random() < 0.2, 1.0);
+    // 随机分布到不同高度（不是全在底部）
+    bPos[nextBubble === 0 ? MAX_BUBBLES - 1 : nextBubble - 1] = em.x + (Math.random() - 0.5) * 0.4;
+    const idx = nextBubble === 0 ? MAX_BUBBLES - 1 : nextBubble - 1;
+    bPos[idx * 3 + 1] = -8 + Math.random() * 15;
+    bPos[idx * 3 + 2] = em.z + (Math.random() - 0.5) * 0.4;
+  }
 }
 
 export function updateVizUnderwater(
@@ -352,18 +365,22 @@ export function updateVizUnderwater(
     fishMat.uniforms.uTime.value = t * VIZ_UW_PARAMS.speed;
   }
 
-  // 低音鼓点 → 大气泡（节流，一个一个冒）
-  const isKick = bass - prevBass > 0.12 && bass > 0.3;
+  // 低音鼓点 → 大气泡（节流，一个一个冒），低音越强冒得越多
+  const isKick = bass - prevBass > 0.08 && bass > 0.25;
   bigEmitCooldown -= dts;
   if (isKick && bigEmitCooldown <= 0 && emitters.length > 0) {
-    const em = emitters[Math.floor(Math.random() * emitters.length)];
-    spawnBubble(em.x, em.z, true, 0.5 + bass * 0.8);
-    bigEmitCooldown = 0.25;
+    // 低音越强，一次冒出的大气泡越多
+    const burst = 1 + Math.floor(bass * 3);
+    for (let k = 0; k < burst && emitters.length > 0; k++) {
+      const em = emitters[Math.floor(Math.random() * emitters.length)];
+      spawnBubble(em.x, em.z, true, 0.5 + bass * 0.8);
+    }
+    bigEmitCooldown = Math.max(0.1, 0.35 - bass * 0.2); // 低音越强冷却越短
   }
   prevBass = bass;
 
-  // 高频 → 小气泡串
-  const smallRate = treble * 30 * VIZ_UW_PARAMS.bubbleCount;
+  // 高频 → 小气泡串，高频越强冒得越多越快
+  const smallRate = (5 + treble * 60) * VIZ_UW_PARAMS.bubbleCount;
   let toEmit = smallRate * dts;
   while (toEmit > 0) {
     if (Math.random() < toEmit && emitters.length > 0) {
@@ -372,13 +389,15 @@ export function updateVizUnderwater(
     }
     toEmit -= 1;
   }
-  if (treble < 0.1 && Math.random() < 0.5 * dts && emitters.length > 0) {
+  // 静默时也保持少量气泡（避免完全死寂）
+  if (treble < 0.05 && bass < 0.05 && Math.random() < 1.5 * dts && emitters.length > 0) {
     const em = emitters[Math.floor(Math.random() * emitters.length)];
     spawnBubble(em.x, em.z, false, 1.0);
   }
 
-  // 更新气泡
+  // 更新气泡：上升速度跟随音乐（低音+高频共同加速）
   const WATER_TOP = 8;
+  const speedBoost = 1.0 + bass * 1.5 + treble * 1.2; // 音乐越激烈气泡升得越快
   const total = bubbleGeo ? bubbleGeo.drawRange.count : MAX_BUBBLES;
   for (let i = 0; i < total; i++) {
     if (bLife[i] <= 0) {
@@ -387,15 +406,31 @@ export function updateVizUnderwater(
     }
     bLife[i] -= dts;
     bPos[i * 3] += bVel[i * 3] * dts + Math.sin(t * 2.0 + i) * 0.15 * dts;
-    bPos[i * 3 + 1] += bVel[i * 3 + 1] * dts;
+    bPos[i * 3 + 1] += bVel[i * 3 + 1] * speedBoost * dts; // 上升速度跟音乐
     bPos[i * 3 + 2] += bVel[i * 3 + 2] * dts + Math.cos(t * 1.7 + i) * 0.15 * dts;
-    if (bSize[i] > 3.0) bSize[i] += dts * 0.3; // 大气泡上升膨胀
+    if (bSize[i] > 3.0) bSize[i] += dts * 0.3 * speedBoost; // 大气泡上升膨胀
     const fadeIn = Math.min(1, (bMaxLife[i] - bLife[i]) * 3);
     const fadeOut = Math.min(1, (WATER_TOP - bPos[i * 3 + 1]) * 0.5);
     bAlpha[i] = fadeIn * Math.max(0, fadeOut) * (bSize[i] > 3.0 ? 0.9 : 0.7);
+    // 到顶后循环重生（从随机冒泡点重新冒出），不是一次性消失
     if (bPos[i * 3 + 1] > WATER_TOP || bLife[i] <= 0) {
-      bLife[i] = 0;
-      bAlpha[i] = 0;
+      if (emitters.length > 0) {
+        const em = emitters[Math.floor(Math.random() * emitters.length)];
+        const isBig = bSize[i] > 3.0;
+        bPos[i * 3] = em.x + (Math.random() - 0.5) * 0.4;
+        bPos[i * 3 + 1] = -8 + Math.random() * 0.5;
+        bPos[i * 3 + 2] = em.z + (Math.random() - 0.5) * 0.4;
+        bLife[i] = bMaxLife[i];
+        bAlpha[i] = 0.0;
+        if (isBig) {
+          bSize[i] = 4.0 + Math.random() * 2.0;
+        } else {
+          bSize[i] = 1.0 + Math.random() * 0.7;
+        }
+      } else {
+        bLife[i] = 0;
+        bAlpha[i] = 0;
+      }
     }
   }
   if (bubbleGeo) {

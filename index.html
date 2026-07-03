@@ -166,15 +166,20 @@
       width: 12px; height: 12px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.2);
     }
 
-    /* === 调参面板（可折叠） === */
+    /* === 调参面板（可折叠，内容多时可滚动） === */
     #tune-panel {
       position: fixed; top: 80px; right: 24px; z-index: 15;
-      width: 240px; padding: 14px; border-radius: 12px;
+      width: 240px; max-height: calc(100vh - 120px); overflow-y: auto;
+      padding: 14px; border-radius: 12px;
       background: rgba(10, 20, 30, 0.72); backdrop-filter: blur(18px);
       border: 1px solid rgba(255, 255, 255, 0.1);
       box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
       display: none; font-size: 11px; color: #8aa5b8;
     }
+    /* 滚动条样式 */
+    #tune-panel::-webkit-scrollbar { width: 6px; }
+    #tune-panel::-webkit-scrollbar-track { background: rgba(255,255,255,0.05); border-radius: 3px; }
+    #tune-panel::-webkit-scrollbar-thumb { background: rgba(143,196,232,0.4); border-radius: 3px; }
     #tune-panel.visible { display: block; }
     #tune-panel .tune-title {
       font-size: 12px; font-weight: 700; letter-spacing: 0.15em;
