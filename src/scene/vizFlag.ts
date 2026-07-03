@@ -41,8 +41,8 @@ let plazaMat: THREE.ShaderMaterial | null = null;
 let poleMat: THREE.ShaderMaterial | null = null;
 let podiumMat: THREE.ShaderMaterial | null = null;
 
-/* ───────── 旗面 shader ───────── */
-// 旗面沿 +x 方向展开（uv.x=0 在旗杆侧，uv.x=1 在自由端）
+/* ───────── 旗面 shader（自然风吹：行进波 + 多频叠加 + 鞭子效应） ───────── */
+// 旗面沿 +x 方向展开（uv.x=0 在旗杆侧固定，uv.x=1 在自由端摆动最大）
 const flagVS = `
 uniform float uTime;
 uniform float uBass;
@@ -54,27 +54,43 @@ varying vec2 vUv;
 varying float vWave;
 varying vec3 vNormal;
 
-// 多频波浪叠加：低音大波 + 中频中波 + 高频颤动
+// 自然风浪：多个不同频率/速度/方向的行波叠加
+// 模拟真实风：主风流（低频大波）+ 阵风（中频）+ 湍流（高频小波纹）
 float waveOffset(vec2 uv, float t) {
-  // 鞭子效应：离旗杆越远摆动越大
-  float whip = uv.x * uv.x;
-  // 低音 → 大波浪（频率低、幅度大）
-  float bigWave = sin(uv.x * 6.0 - t * 2.5) * uBass * 0.9;
-  // 中频 → 中等波浪 + y方向起伏
-  float midWave = sin(uv.x * 10.0 + uv.y * 4.0 - t * 4.0) * uMid * 0.4;
-  // 高频 → 边缘颤动（高频小波纹，只在旗尾明显）
-  float highWave = sin(uv.x * 35.0 - t * 18.0) * uTreble * 0.15 * whip;
-  // 基础飘动（即使无音频也微微飘）
-  float baseWave = sin(uv.x * 4.0 - t * 1.5) * 0.1 * (0.5 + uOverall);
-  return (bigWave + midWave + highWave + baseWave) * whip * uAmp;
+  // 鞭子效应：离旗杆越远摆动越大（幂函数让旗尾摆得最猛）
+  float whip = pow(uv.x, 1.5);
+  // 旗杆侧几乎不动（留 5% 固定）
+  float fixed = smoothstep(0.0, 0.05, uv.x);
+
+  // 主风流：低频大波（从旗杆向旗尾行进，低音驱动幅度）
+  float mainWave = sin(uv.x * 3.5 - t * 2.2 + uv.y * 0.8) * (0.5 + uBass * 0.9);
+  // 阵风：中频中波（稍微偏 y 方向，让旗面有立体扭动）
+  float gust = sin(uv.x * 7.0 - t * 3.8 + uv.y * 2.5) * (0.25 + uMid * 0.4);
+  // 湍流：高频小波纹（旗尾最明显，模拟边缘颤动）
+  float turb = sin(uv.x * 18.0 - t * 9.0 + uv.y * 6.0) * (0.08 + uTreble * 0.18) * whip;
+  // 静默时基础飘动（风一直吹，幅度小）
+  float baseWave = sin(uv.x * 2.5 - t * 1.2) * 0.12 * (0.4 + uOverall * 0.6);
+  // y 方向轻微上下（让旗面不只是 z 方向鼓动）
+  float yWave = sin(uv.x * 4.0 - t * 1.8) * 0.05 * whip;
+
+  return (mainWave + gust + turb + baseWave) * whip * fixed * uAmp;
+}
+
+// y 方向位移（让旗面有上下飘动感，不只是 z 鼓动）
+float yOffset(vec2 uv, float t) {
+  float whip = pow(uv.x, 1.5);
+  float fixed = smoothstep(0.0, 0.05, uv.x);
+  return sin(uv.x * 4.0 - t * 1.8 + uv.y * 1.5) * 0.08 * whip * fixed * uAmp;
 }
 
 void main() {
   vUv = uv;
   vec3 pos = position;
-  // 沿 z 方向位移（旗面在 xy 平面，z 是法线方向）
+  // z 方向位移（主要鼓动方向）
   float w = waveOffset(uv, uTime);
   pos.z += w;
+  // y 方向轻微位移（上下飘动）
+  pos.y += yOffset(uv, uTime);
   vWave = w;
   // 估算法线（用偏导数）
   float eps = 0.02;
@@ -87,116 +103,80 @@ void main() {
 
 const flagFS = `
 uniform vec3 uColorRed;
-uniform vec3 uColorStar;
 uniform float uGlow;
-uniform float uTime;
 varying vec2 vUv;
 varying float vWave;
 varying vec3 vNormal;
 
-// 画五角星（简易：用距离场判断五角星形状）
-float starShape(vec2 p, float r) {
-  // 大五角星（左上角，旗面 1/4 处）
-  float angle = atan(p.y, p.x);
-  float rad = length(p);
-  // 五角星：半径随角度变化（10 段，5 尖 5 凹）
-  float starR = r * (0.5 + 0.5 * abs(cos(angle * 2.5)));
-  return smoothstep(starR, starR - 0.02, rad);
-}
-
 void main() {
-  // 旗面明暗：波浪凸起亮，凹陷暗
-  float shade = 0.7 + 0.3 * smoothstep(-0.5, 0.5, vWave);
-  // 法线光照（简单兰伯特，光从 +z 上方来）
-  float light = max(0.3, dot(vNormal, normalize(vec3(0.3, 0.4, 1.0))));
+  // 法线光照（简单兰伯特，光从右上前方来）
+  float light = max(0.35, dot(vNormal, normalize(vec3(0.4, 0.5, 1.0))));
+  // 波浪凸起亮、凹陷暗（双面一致）
+  float shade = 0.65 + 0.35 * smoothstep(-0.4, 0.4, vWave);
   vec3 col = uColorRed * shade * light * uGlow;
-  // 大五角星（左上区域，旗杆侧）
-  vec2 star1Pos = vUv - vec2(0.18, 0.75);
-  star1Pos.x *= 1.5; // 椭圆修正
-  float bigStar = starShape(star1Pos, 0.08);
-  // 四颗小五角星（围绕大星，朝向大星）
-  float smallStars = 0.0;
-  vec2 smallPos[4];
-  smallPos[0] = vec2(0.36, 0.85);
-  smallPos[1] = vec2(0.42, 0.72);
-  smallPos[2] = vec2(0.42, 0.58);
-  smallPos[3] = vec2(0.36, 0.45);
-  for (int i = 0; i < 4; i++) {
-    vec2 p = vUv - smallPos[i];
-    p.x *= 1.5;
-    smallStars += starShape(p, 0.035);
-  }
-  float stars = clamp(bigStar + smallStars, 0.0, 1.0);
-  col = mix(col, uColorStar * uGlow, stars);
-  // 旗面边缘微微泛光（波浪大时）
-  col += uColorRed * abs(vWave) * 0.2;
+  // 旗面边缘高光（波浪大时）
+  col += uColorRed * abs(vWave) * 0.15 * uGlow;
   gl_FragColor = vec4(col, 1.0);
 }
 `;
 
-/* ───────── 广场地面 shader ───────── */
+/* ───────── 广场地面 shader（同舞台灯光秀地板：网格 + 中心高亮） ───────── */
 const plazaVS = `
-varying vec2 vUv;
 varying vec3 vWorldPos;
 void main() {
-  vUv = uv;
-  vWorldPos = position;
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  vec4 wp = modelMatrix * vec4(position, 1.0);
+  vWorldPos = wp.xyz;
+  gl_Position = projectionMatrix * viewMatrix * wp;
 }
 `;
 const plazaFS = `
+uniform vec3 uFloorColor;
 uniform float uTime;
 uniform float uBass;
-uniform float uOverall;
-uniform vec3 uColor1;
-uniform vec3 uColor2;
-varying vec2 vUv;
 varying vec3 vWorldPos;
 void main() {
-  // 极坐标
+  vec2 g = abs(fract(vWorldPos.xz * 0.5) - 0.5);
+  float grid = smoothstep(0.46, 0.5, max(g.x, g.y));
+  vec3 col = uFloorColor * (0.12 + grid * 0.08);
+  // 低音脉冲扩散环（从中心向外）
   float r = length(vWorldPos.xz);
-  float ang = atan(vWorldPos.z, vWorldPos.x);
-  // 同心圆波纹（音频驱动扩散）
-  float ring = sin(r * 2.0 - uTime * 3.0) * 0.5 + 0.5;
-  ring = smoothstep(0.6, 1.0, ring) * (0.3 + uBass * 0.7);
-  // 放射线（12 条）
-  float ray = abs(sin(ang * 6.0));
-  ray = smoothstep(0.9, 1.0, ray) * 0.15;
-  // 基础地砖色
-  vec3 col = mix(uColor1, uColor2, smoothstep(0.0, 30.0, r));
-  col += uColor2 * ring * 0.6;
-  col += uColor2 * ray;
-  // 中心高亮（升旗台位置）
-  col += uColor1 * smoothstep(8.0, 2.0, r) * 0.5;
+  float pulse = sin(r * 1.5 - uTime * 3.0) * 0.5 + 0.5;
+  pulse = smoothstep(0.7, 1.0, pulse) * uBass * 0.5;
+  col += uFloorColor * pulse;
   gl_FragColor = vec4(col, 1.0);
 }
 `;
 
-/* ───────── 旗杆金属 shader ───────── */
+/* ───────── 旗杆不锈钢 shader（哑光金属，无发光、无摇晃） ───────── */
 const poleVS = `
 varying vec3 vNormal;
 varying vec3 vViewDir;
+varying vec2 vUv;
 void main() {
   vNormal = normalize(normalMatrix * normal);
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   vViewDir = normalize(-mv.xyz);
+  vUv = uv;
   gl_Position = projectionMatrix * mv;
 }
 `;
 const poleFS = `
 uniform vec3 uColor;
-uniform float uGlow;
 varying vec3 vNormal;
 varying vec3 vViewDir;
+varying vec2 vUv;
 void main() {
-  // 金属高光（菲涅尔）
+  // 哑光不锈钢：弱菲涅尔 + 纵向高光条纹
   float fres = 1.0 - abs(dot(vNormal, vViewDir));
-  vec3 col = uColor * (0.6 + fres * 0.8) * uGlow;
+  // 沿杆身纵向的金属高光带（uv.x 是圆柱周向）
+  float band = smoothstep(0.42, 0.5, abs(fract(vUv.x * 8.0) - 0.5));
+  float bandLight = (1.0 - band) * 0.3;
+  vec3 col = uColor * (0.5 + fres * 0.25 + bandLight);
   gl_FragColor = vec4(col, 1.0);
 }
 `;
 
-/* ───────── 升旗台 shader ───────── */
+/* ───────── 升旗台 shader（同不锈钢风格，台阶纹理） ───────── */
 const podiumVS = `
 varying vec3 vNormal;
 varying vec3 vViewDir;
@@ -211,15 +191,14 @@ void main() {
 `;
 const podiumFS = `
 uniform vec3 uColor;
-uniform float uGlow;
 varying vec3 vNormal;
 varying vec3 vViewDir;
 varying vec2 vUv;
 void main() {
   float fres = 1.0 - abs(dot(vNormal, vViewDir));
-  // 台阶条纹
+  // 台阶水平条纹
   float stripe = step(0.5, fract(vUv.y * 8.0));
-  vec3 col = uColor * (0.5 + fres * 0.5) * uGlow;
+  vec3 col = uColor * (0.5 + fres * 0.3);
   col *= 0.7 + stripe * 0.3;
   gl_FragColor = vec4(col, 1.0);
 }
@@ -231,37 +210,32 @@ export function initVizFlag(): void {
   const theme = currentTheme();
   const qa = currentVizQualityAdapt();
 
-  // 1. 广场地面（大圆盘）
-  const plazaSeg = Math.max(32, Math.floor(96 * qa.segmentsMul));
+  // 1. 广场地面（同舞台地板：网格 + 低音脉冲扩散）
   plazaMat = new THREE.ShaderMaterial({
     uniforms: {
+      uFloorColor: { value: theme.uBaseColor2.clone().multiplyScalar(2.0) },
       uTime: { value: 0 },
       uBass: { value: 0 },
-      uOverall: { value: 0 },
-      uColor1: { value: new THREE.Color(0.15, 0.15, 0.18) },
-      uColor2: { value: new THREE.Color(0.25, 0.22, 0.2) },
     },
     vertexShader: plazaVS,
     fragmentShader: plazaFS,
   });
   const plaza = new THREE.Mesh(
-    new THREE.CircleGeometry(40, plazaSeg),
+    new THREE.PlaneGeometry(40, 40, 1, 1),
     plazaMat
   );
   plaza.rotation.x = -Math.PI / 2;
-  plaza.position.y = -0.01;
+  plaza.position.y = 0;
   group.add(plaza);
 
-  // 2. 升旗台（三层圆柱台阶）
+  // 2. 升旗台（三层圆柱台阶，不锈钢质感）
   podiumMat = new THREE.ShaderMaterial({
     uniforms: {
-      uColor: { value: new THREE.Color(0.4, 0.35, 0.3) },
-      uGlow: { value: 0.6 },
+      uColor: { value: new THREE.Color(0.55, 0.55, 0.58) }, // 不锈钢灰
     },
     vertexShader: podiumVS,
     fragmentShader: podiumFS,
   });
-  // 复用 poleVS 作为 vertex shader（通用）
   const podiumLayers = [
     { r: 4.5, h: 0.6 },
     { r: 3.5, h: 1.0 },
@@ -276,23 +250,22 @@ export function initVizFlag(): void {
     group.add(podium);
   }
 
-  // 3. 旗杆（金属高杆）
+  // 3. 旗杆（不锈钢，不发光、不摇晃）
   poleMat = new THREE.ShaderMaterial({
     uniforms: {
-      uColor: { value: new THREE.Color(0.85, 0.82, 0.7) }, // 银金色
-      uGlow: { value: 0.7 },
+      uColor: { value: new THREE.Color(0.7, 0.72, 0.75) }, // 不锈钢灰
     },
     vertexShader: poleVS,
     fragmentShader: poleFS,
   });
   const POLE_HEIGHT = 22;
   const pole = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.18, 0.22, POLE_HEIGHT, 16),
+    new THREE.CylinderGeometry(0.18, 0.22, POLE_HEIGHT, 24),
     poleMat
   );
   pole.position.y = 1.4 + POLE_HEIGHT / 2;
   group.add(pole);
-  // 旗杆顶部金球
+  // 旗杆顶部不锈钢球
   const ball = new THREE.Mesh(
     new THREE.SphereGeometry(0.4, 24, 16),
     poleMat
@@ -300,14 +273,13 @@ export function initVizFlag(): void {
   ball.position.y = 1.4 + POLE_HEIGHT + 0.3;
   group.add(ball);
 
-  // 4. 红旗
+  // 4. 红旗（纯红，无五角星）
   const flagW = 6 * VIZ_FLAG_PARAMS.flagSize;
   const flagH = 4 * VIZ_FLAG_PARAMS.flagSize;
-  const flagSegX = Math.max(40, Math.floor(80 * qa.segmentsMul));
-  const flagSegY = Math.max(24, Math.floor(48 * qa.segmentsMul));
+  const flagSegX = Math.max(48, Math.floor(96 * qa.segmentsMul));
+  const flagSegY = Math.max(32, Math.floor(64 * qa.segmentsMul));
   const flagGeo = new THREE.PlaneGeometry(flagW, flagH, flagSegX, flagSegY);
   // 旗面位于旗杆顶部一侧，左边缘贴着旗杆
-  // PlaneGeometry 默认在原点居中，移动到左边缘对齐旗杆
   flagGeo.translate(flagW / 2, 0, 0);
   flagMat = new THREE.ShaderMaterial({
     uniforms: {
@@ -318,8 +290,7 @@ export function initVizFlag(): void {
       uOverall: { value: 0 },
       uAmp: { value: VIZ_FLAG_PARAMS.waveAmp },
       uGlow: { value: VIZ_FLAG_PARAMS.glow },
-      uColorRed: { value: new THREE.Color(0.9, 0.05, 0.05) },
-      uColorStar: { value: new THREE.Color(1.0, 0.95, 0.4) },
+      uColorRed: { value: new THREE.Color(0.82, 0.08, 0.08) }, // 纯红旗红
     },
     vertexShader: flagVS,
     fragmentShader: flagFS,
@@ -381,13 +352,11 @@ export function updateVizFlag(
   if (plazaMat) {
     plazaMat.uniforms.uTime.value = t;
     plazaMat.uniforms.uBass.value = bass;
-    plazaMat.uniforms.uOverall.value = overall;
   }
 
-  // 旗杆随低音微微摇晃（强烈低音时）
+  // 旗杆不动（不锈钢材质，固定）
   if (group) {
-    const sway = Math.sin(t * 2) * bass * 0.02;
-    group.rotation.z = sway;
+    group.rotation.z = 0;
   }
 }
 
@@ -406,20 +375,12 @@ export function setFlagParam(key: keyof FlagParams, value: number): void {
 
 export function applyThemeToVizFlag(): void {
   const theme = currentTheme();
-  // 广场颜色跟随主题暗色调
+  // 广场地面跟随主题暗色调（同舞台灯光秀）
   if (plazaMat) {
-    plazaMat.uniforms.uColor1.value.copy(theme.uBaseColor1).multiplyScalar(3.0);
-    plazaMat.uniforms.uColor2.value.copy(theme.uBaseColor2).multiplyScalar(3.0);
+    plazaMat.uniforms.uFloorColor.value.copy(theme.uBaseColor2).multiplyScalar(2.0);
   }
-  // 升旗台颜色
-  if (podiumMat) {
-    podiumMat.uniforms.uColor.value.copy(theme.uWarmEdge).multiplyScalar(1.5);
-  }
-  // 旗杆金属色
-  if (poleMat) {
-    poleMat.uniforms.uColor.value.copy(theme.uWarmCore).multiplyScalar(2.0);
-  }
-  // 红旗颜色保持红色（不跟随主题，红旗就是红旗）
+  // 升旗台 / 旗杆：不锈钢灰色，不跟随主题
+  // 红旗：保持红色，不跟随主题
 }
 
 export function disposeVizFlag(): void {
