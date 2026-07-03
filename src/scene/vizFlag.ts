@@ -40,6 +40,7 @@ let flagMesh: THREE.Mesh | null = null;
 let plazaMat: THREE.ShaderMaterial | null = null;
 let poleMat: THREE.ShaderMaterial | null = null;
 let podiumMat: THREE.ShaderMaterial | null = null;
+let flagBasePositions: Float32Array | null = null; // 保存旗面原始顶点位置
 // 保存切换前的相机状态，dispose 时恢复
 let savedCam: { distance: number; azimuth: number; elevation: number; autoSpin: number } | null = null;
 
@@ -211,8 +212,8 @@ export function initVizFlag(): void {
 
   // 保存相机状态，调整到适合观看升旗的角度（拉远 + 抬高仰角，确保旗面在视野内）
   savedCam = { distance: camState.distance, azimuth: camState.azimuth, elevation: camState.elevation, autoSpin: camState.autoSpin };
-  camState.distance = 45;
-  camState.elevation = 0.55;  // 抬高仰角，让相机往上看旗面
+  camState.distance = 60;
+  camState.elevation = 0.35;
   camState.autoSpin = 0;
 
   // 1. 广场地面（大平面，看不到边缘，纯网格无波纹）
@@ -276,29 +277,21 @@ export function initVizFlag(): void {
   ball.position.y = 1.4 + POLE_HEIGHT + 0.3;
   group.add(ball);
 
-  // 4. 红旗（纯红，无五角星，加大尺寸）
+  // 4. 红旗（纯红 MeshStandardMaterial，简单可靠）
   const flagW = 9 * VIZ_FLAG_PARAMS.flagSize;
   const flagH = 6 * VIZ_FLAG_PARAMS.flagSize;
-  const flagSegX = Math.max(64, Math.floor(120 * qa.segmentsMul));
-  const flagSegY = Math.max(40, Math.floor(80 * qa.segmentsMul));
+  const flagSegX = Math.max(40, Math.floor(60 * qa.segmentsMul));
+  const flagSegY = Math.max(24, Math.floor(40 * qa.segmentsMul));
   const flagGeo = new THREE.PlaneGeometry(flagW, flagH, flagSegX, flagSegY);
   // 旗面左边缘贴着旗杆（uv.x=0 在旗杆侧）
   flagGeo.translate(flagW / 2, 0, 0);
-  flagMat = new THREE.ShaderMaterial({
-    uniforms: {
-      uTime: { value: 0 },
-      uBass: { value: 0 },
-      uMid: { value: 0 },
-      uTreble: { value: 0 },
-      uOverall: { value: 0 },
-      uAmp: { value: VIZ_FLAG_PARAMS.waveAmp },
-      uGlow: { value: VIZ_FLAG_PARAMS.glow },
-      uColorRed: { value: new THREE.Color(0.82, 0.08, 0.08) }, // 纯红旗红
-    },
-    vertexShader: flagVS,
-    fragmentShader: flagFS,
+  // 保存原始顶点位置用于飘动计算
+  flagBasePositions = (flagGeo.attributes.position.array as Float32Array).slice();
+  // 红色材质（MeshBasicMaterial 不受光照影响，保证可见）
+  flagMat = new THREE.MeshBasicMaterial({
+    color: 0xd20808,
     side: THREE.DoubleSide,
-  });
+  }) as unknown as THREE.ShaderMaterial;
   flagMesh = new THREE.Mesh(flagGeo, flagMat);
   // 旗面顶部对齐旗杆顶部下方一点
   flagMesh.position.set(0, 1.4 + POLE_HEIGHT - flagH / 2 - 0.3, 0);
@@ -337,37 +330,43 @@ export function updateVizFlag(
   _dt: number,
   data: { subBass: number; bass: number; mid: number; highMid: number; brilliance: number }
 ): void {
-  if (!group || !flagMat) return;
+  if (!group || !flagMesh) return;
   const t = now * 0.001 * VIZ_FLAG_PARAMS.spin;
   const bass = data.subBass + data.bass;
   const mid = data.mid + data.highMid;
   const treble = data.brilliance;
   const overall = (bass + mid + treble) / 3;
 
-  // 旗面 shader 更新
-  flagMat.uniforms.uTime.value = t;
-  flagMat.uniforms.uBass.value = bass;
-  flagMat.uniforms.uMid.value = mid * 0.5;
-  flagMat.uniforms.uTreble.value = treble;
-  flagMat.uniforms.uOverall.value = overall;
-
-  // 旗杆不动（不锈钢材质，固定）
-  if (group) {
-    group.rotation.z = 0;
+  // 直接修改旗面顶点做飘动（简单可靠，不依赖 shader）
+  const geo = flagMesh.geometry;
+  const pos = geo.attributes.position.array as Float32Array;
+  if (flagBasePositions) {
+    for (let i = 0; i < pos.length; i += 3) {
+      const baseX = flagBasePositions[i];
+      const baseY = flagBasePositions[i + 1];
+      // uv.x 在 flagBasePositions 里反映为 baseX（已 translate，左边缘=0）
+      const u = baseX / (9 * VIZ_FLAG_PARAMS.flagSize); // 0~1，0=旗杆侧
+      const whip = Math.pow(u, 1.5);                    // 鞭子效应
+      const fixed = Math.min(1, u / 0.05);              // 旗杆侧固定
+      // 多频波浪叠加
+      const mainWave = Math.sin(u * 3.5 - t * 2.2) * (0.5 + bass * 0.9);
+      const gust = Math.sin(u * 7.0 - t * 3.8 + baseY * 0.4) * (0.25 + mid * 0.4);
+      const turb = Math.sin(u * 18.0 - t * 9.0) * (0.08 + treble * 0.18) * whip;
+      const baseWave = Math.sin(u * 2.5 - t * 1.2) * 0.12 * (0.4 + overall * 0.6);
+      const w = (mainWave + gust + turb + baseWave) * whip * fixed * VIZ_FLAG_PARAMS.waveAmp;
+      pos[i + 2] = w;                                   // z 方向位移
+      pos[i + 1] = flagBasePositions[i + 1] + Math.sin(u * 4.0 - t * 1.8) * 0.08 * whip * fixed * VIZ_FLAG_PARAMS.waveAmp;
+    }
+    geo.attributes.position.needsUpdate = true;
+    geo.computeVertexNormals();
   }
 }
 
 export function setFlagParam(key: keyof FlagParams, value: number): void {
   VIZ_FLAG_PARAMS[key] = value;
-  if (key === 'glow') {
-    if (flagMat) flagMat.uniforms.uGlow.value = value;
-  } else if (key === 'waveAmp') {
-    if (flagMat) flagMat.uniforms.uAmp.value = value;
-  } else if (key === 'spin') {
-    // spin 在 update 里读取，无需额外处理
-  } else if (key === 'flagSize') {
-    // 改尺寸需重建（不 reload，避免死循环）
-  }
+  // glow 参数对 MeshStandardMaterial 无效，保留接口兼容
+  // waveAmp / spin 在 update 里读取
+  // flagSize 改尺寸需重建
 }
 
 export function applyThemeToVizFlag(): void {
