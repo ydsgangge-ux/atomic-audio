@@ -328,6 +328,7 @@
         <option value="brick">掌机赛车</option>
         <option value="armillary">浑天仪</option>
         <option value="stage">舞台灯光秀</option>
+        <option value="underwater">海底场景</option>
       </select>
     </div>
     <div class="tune-row">
@@ -573,6 +574,26 @@
     <div class="tune-row" data-viz="stage" style="display:none;">
       <div class="tune-row-head"><label>频闪强度</label><span class="tune-val" id="val-stg-strobe">1.00</span></div>
       <input type="range" id="tune-stg-strobe" min="0" max="1" step="0.05" value="1.0" />
+    </div>
+
+    <div class="tune-row" data-viz="underwater" style="display:none;border-top:1px solid rgba(255,255,255,0.1);padding-top:8px;margin-top:4px;">
+      <div class="tune-row-head"><label style="color:#5fc4f0;">● 海底场景参数</label></div>
+    </div>
+    <div class="tune-row" data-viz="underwater" style="display:none;">
+      <div class="tune-row-head"><label>亮度</label><span class="tune-val" id="val-uw-glow">1.00</span></div>
+      <input type="range" id="tune-uw-glow" min="0.2" max="2" step="0.05" value="1.0" />
+    </div>
+    <div class="tune-row" data-viz="underwater" style="display:none;">
+      <div class="tune-row-head"><label>鱼数量</label><span class="tune-val" id="val-uw-fish">1.00</span></div>
+      <input type="range" id="tune-uw-fish" min="0.3" max="1" step="0.05" value="1.0" />
+    </div>
+    <div class="tune-row" data-viz="underwater" style="display:none;">
+      <div class="tune-row-head"><label>气泡数量</label><span class="tune-val" id="val-uw-bubble">1.00</span></div>
+      <input type="range" id="tune-uw-bubble" min="0.5" max="1" step="0.05" value="1.0" />
+    </div>
+    <div class="tune-row" data-viz="underwater" style="display:none;">
+      <div class="tune-row-head"><label>鱼游速</label><span class="tune-val" id="val-uw-speed">1.00</span></div>
+      <input type="range" id="tune-uw-speed" min="0.3" max="3" step="0.05" value="1.0" />
     </div>
 
     <button class="tune-reset" id="tune-reset-btn">重置为默认</button>
