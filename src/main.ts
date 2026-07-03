@@ -42,6 +42,7 @@ import { initVizBrick, updateVizBrick, applyThemeToVizBrick, disposeVizBrick, se
 import { initVizArmillary, updateVizArmillary, applyThemeToVizArmillary, disposeVizArmillary, setArmillaryParam, VIZ_ARM_PARAMS } from './scene/vizArmillary.js';
 import { initVizStage, updateVizStage, applyThemeToVizStage, disposeVizStage, setStageParam, VIZ_STAGE_PARAMS } from './scene/vizStage.js';
 import { initVizUnderwater, updateVizUnderwater, applyThemeToVizUnderwater, disposeVizUnderwater, setUnderwaterParam, VIZ_UW_PARAMS } from './scene/vizUnderwater.js';
+import { initVizFlag, updateVizFlag, applyThemeToVizFlag, disposeVizFlag, setFlagParam, VIZ_FLAG_PARAMS } from './scene/vizFlag.js';
 import {
   audioState, onStatusChange, setSensitivity, startSystemAudio,
   startMic, stopMic, startDemo, stopDemo, sampleSpectrum, detectTransients,
@@ -73,6 +74,7 @@ initPostFX();
   else if (m === 'armillary' && saved.armillary) Object.assign(VIZ_ARM_PARAMS, saved.armillary);
   else if (m === 'stage' && saved.stage) Object.assign(VIZ_STAGE_PARAMS, saved.stage);
   else if (m === 'underwater' && saved.underwater) Object.assign(VIZ_UW_PARAMS, saved.underwater);
+  else if (m === 'flag' && saved.flag) Object.assign(VIZ_FLAG_PARAMS, saved.flag);
 }
 const _initViz = getVizMode();
 if (_initViz === 'sphere') initVizSphere();
@@ -88,6 +90,7 @@ else if (_initViz === 'brick') initVizBrick();
 else if (_initViz === 'armillary') initVizArmillary();
 else if (_initViz === 'stage') initVizStage();
 else if (_initViz === 'underwater') initVizUnderwater();
+else if (_initViz === 'flag') initVizFlag();
 
 /** 主题切换时同步应用到当前可视化模式 */
 function applyThemeToCurrentViz(): void {
@@ -105,6 +108,7 @@ function applyThemeToCurrentViz(): void {
   else if (m === 'armillary') applyThemeToVizArmillary();
   else if (m === 'stage') applyThemeToVizStage();
   else if (m === 'underwater') applyThemeToVizUnderwater();
+  else if (m === 'flag') applyThemeToVizFlag();
   // pillars 模式由 applyThemeToTerrain 处理
   applyThemeToTerrain();
 }
@@ -304,6 +308,7 @@ function loop(): void {
   else if (_viz === 'armillary') updateVizArmillary(now, dt, data);
   else if (_viz === 'stage') updateVizStage(now, dt, data);
   else if (_viz === 'underwater') updateVizUnderwater(now, dt, data);
+  else if (_viz === 'flag') updateVizFlag(now, dt, data);
   else updateTerrain(now, dt, data);
   updateStars(dt);
   updateMeteors(dtk);
@@ -657,7 +662,7 @@ if (!desktop?.isWallpaperMode) {
       pillars: '柱状阵列', sphere: '呼吸球', ring: '频谱光环', particles: '粒子云',
       blackhole: '黑洞', saturn: '土星', smoke: '烟雾', tesseract: '四维空间',
       tron: '光轮隧道', fireworks: '烟花夜空', brick: '掌机赛车',
-      armillary: '浑天仪', stage: '舞台灯光秀', underwater: '海底场景',
+      armillary: '浑天仪', stage: '舞台灯光秀', underwater: '海底场景', flag: '广场升旗',
     };
     if (valViz) valViz.textContent = vizLabel[m];
     // 切换专属调参面板的显隐
@@ -817,6 +822,12 @@ if (!desktop?.isWallpaperMode) {
   bindRange('tune-uw-bubble', 'val-uw-bubble', v => v.toFixed(2), v => { setUnderwaterParam('bubbleCount', v); saveVizParam('underwater', 'bubbleCount', v); });
   bindRange('tune-uw-speed', 'val-uw-speed', v => v.toFixed(2), v => { setUnderwaterParam('speed', v); saveVizParam('underwater', 'speed', v); });
 
+  // 广场升旗
+  bindRange('tune-flag-glow', 'val-flag-glow', v => v.toFixed(2), v => { setFlagParam('glow', v); saveVizParam('flag', 'glow', v); });
+  bindRange('tune-flag-size', 'val-flag-size', v => v.toFixed(2), v => { setFlagParam('flagSize', v); saveVizParam('flag', 'flagSize', v); });
+  bindRange('tune-flag-wave', 'val-flag-wave', v => v.toFixed(2), v => { setFlagParam('waveAmp', v); saveVizParam('flag', 'waveAmp', v); });
+  bindRange('tune-flag-spin', 'val-flag-spin', v => v.toFixed(2), v => { setFlagParam('spin', v); saveVizParam('flag', 'spin', v); });
+
   // 从 localStorage 恢复参数并应用到当前模式 + 更新 UI 滑块
   {
     const saved = loadVizParams();
@@ -861,6 +872,10 @@ if (!desktop?.isWallpaperMode) {
       { mode: 'underwater', key: 'fishCount', sliderId: 'tune-uw-fish', valId: 'val-uw-fish', setter: (k, v) => setUnderwaterParam(k as any, v), fmt: v => v.toFixed(2) },
       { mode: 'underwater', key: 'bubbleCount', sliderId: 'tune-uw-bubble', valId: 'val-uw-bubble', setter: (k, v) => setUnderwaterParam(k as any, v), fmt: v => v.toFixed(2) },
       { mode: 'underwater', key: 'speed', sliderId: 'tune-uw-speed', valId: 'val-uw-speed', setter: (k, v) => setUnderwaterParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'flag', key: 'glow', sliderId: 'tune-flag-glow', valId: 'val-flag-glow', setter: (k, v) => setFlagParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'flag', key: 'flagSize', sliderId: 'tune-flag-size', valId: 'val-flag-size', setter: (k, v) => setFlagParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'flag', key: 'waveAmp', sliderId: 'tune-flag-wave', valId: 'val-flag-wave', setter: (k, v) => setFlagParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'flag', key: 'spin', sliderId: 'tune-flag-spin', valId: 'val-flag-spin', setter: (k, v) => setFlagParam(k as any, v), fmt: v => v.toFixed(2) },
     ];
     for (const item of applyAndSync) {
       if (item.mode !== mode) continue;

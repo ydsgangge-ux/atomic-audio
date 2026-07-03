@@ -334,6 +334,7 @@
         <option value="armillary">浑天仪</option>
         <option value="stage">舞台灯光秀</option>
         <option value="underwater">海底场景</option>
+        <option value="flag">广场升旗</option>
       </select>
     </div>
     <div class="tune-row">
@@ -599,6 +600,26 @@
     <div class="tune-row" data-viz="underwater" style="display:none;">
       <div class="tune-row-head"><label>鱼游速</label><span class="tune-val" id="val-uw-speed">1.00</span></div>
       <input type="range" id="tune-uw-speed" min="0.3" max="3" step="0.05" value="1.0" />
+    </div>
+
+    <div class="tune-row" data-viz="flag" style="display:none;border-top:1px solid rgba(255,255,255,0.1);padding-top:8px;margin-top:4px;">
+      <div class="tune-row-head"><label style="color:#f4c95d;font-weight:700;">广场升旗</label></div>
+    </div>
+    <div class="tune-row" data-viz="flag" style="display:none;">
+      <div class="tune-row-head"><label>旗面亮度</label><span class="tune-val" id="val-flag-glow">1.00</span></div>
+      <input type="range" id="tune-flag-glow" min="0.3" max="2" step="0.05" value="1.0" />
+    </div>
+    <div class="tune-row" data-viz="flag" style="display:none;">
+      <div class="tune-row-head"><label>旗面尺寸</label><span class="tune-val" id="val-flag-size">1.00</span></div>
+      <input type="range" id="tune-flag-size" min="0.5" max="2" step="0.05" value="1.0" />
+    </div>
+    <div class="tune-row" data-viz="flag" style="display:none;">
+      <div class="tune-row-head"><label>飘动幅度</label><span class="tune-val" id="val-flag-wave">1.00</span></div>
+      <input type="range" id="tune-flag-wave" min="0.3" max="3" step="0.05" value="1.0" />
+    </div>
+    <div class="tune-row" data-viz="flag" style="display:none;">
+      <div class="tune-row-head"><label>风速</label><span class="tune-val" id="val-flag-spin">1.00</span></div>
+      <input type="range" id="tune-flag-spin" min="0.3" max="3" step="0.05" value="1.0" />
     </div>
 
     <button class="tune-reset" id="tune-reset-btn">重置为默认</button>
