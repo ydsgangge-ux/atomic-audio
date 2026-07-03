@@ -16,7 +16,7 @@
  * 调参：glow / flagSize / waveAmp / spin
  */
 import * as THREE from 'three';
-import { scene, camState } from './sceneSetup.js';
+import { scene, camState, camera, renderer } from './sceneSetup.js';
 import { currentTheme } from './themes.js';
 import { currentVizQualityAdapt } from './config.js';
 
@@ -41,6 +41,8 @@ let plazaMat: THREE.ShaderMaterial | null = null;
 let poleMat: THREE.ShaderMaterial | null = null;
 let podiumMat: THREE.ShaderMaterial | null = null;
 let flagBasePositions: Float32Array | null = null; // 保存旗面原始顶点位置
+let sunLight: THREE.DirectionalLight | null = null; // 太阳光（产生阴影）
+let savedShadowEnabled = false;
 // 保存切换前的相机状态，dispose 时恢复
 let savedCam: { distance: number; azimuth: number; elevation: number; autoSpin: number } | null = null;
 
@@ -216,6 +218,26 @@ export function initVizFlag(): void {
   camState.elevation = 0.35;
   camState.autoSpin = 0;
 
+  // 启用阴影渲染
+  savedShadowEnabled = renderer.shadowMap.enabled;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+  // 太阳光（方向光），产生旗杆和红旗的阴影
+  sunLight = new THREE.DirectionalLight(0xffffff, 1.2);
+  sunLight.position.set(15, 30, 12);
+  sunLight.castShadow = true;
+  sunLight.shadow.mapSize.set(2048, 2048);
+  sunLight.shadow.camera.near = 1;
+  sunLight.shadow.camera.far = 80;
+  sunLight.shadow.camera.left = -25;
+  sunLight.shadow.camera.right = 25;
+  sunLight.shadow.camera.top = 35;
+  sunLight.shadow.camera.bottom = -5;
+  sunLight.shadow.bias = -0.0005;
+  group.add(sunLight);
+  group.add(sunLight.target);
+
   // 1. 广场地面（大平面，看不到边缘，纯网格无波纹）
   plazaMat = new THREE.ShaderMaterial({
     uniforms: {
@@ -231,6 +253,16 @@ export function initVizFlag(): void {
   plaza.rotation.x = -Math.PI / 2;
   plaza.position.y = 0;
   group.add(plaza);
+
+  // 阴影接收平面（透明 ShadowMaterial，只显示阴影，叠在广场上方一点点）
+  const shadowPlane = new THREE.Mesh(
+    new THREE.PlaneGeometry(200, 200),
+    new THREE.ShadowMaterial({ opacity: 0.45 })
+  );
+  shadowPlane.rotation.x = -Math.PI / 2;
+  shadowPlane.position.y = 0.02;
+  shadowPlane.receiveShadow = true;
+  group.add(shadowPlane);
 
   // 2. 升旗台（三层圆柱台阶，不锈钢质感）
   podiumMat = new THREE.ShaderMaterial({
@@ -251,6 +283,8 @@ export function initVizFlag(): void {
       podiumMat
     );
     podium.position.y = layer.h / 2;
+    podium.castShadow = true;
+    podium.receiveShadow = true;
     group.add(podium);
   }
 
@@ -262,12 +296,13 @@ export function initVizFlag(): void {
     vertexShader: poleVS,
     fragmentShader: poleFS,
   });
-  const POLE_HEIGHT = 28;
+  const POLE_HEIGHT = 24.5; // 原28，缩短1/8
   const pole = new THREE.Mesh(
     new THREE.CylinderGeometry(0.18, 0.22, POLE_HEIGHT, 32),
     poleMat
   );
   pole.position.y = 1.4 + POLE_HEIGHT / 2;
+  pole.castShadow = true;
   group.add(pole);
   // 旗杆顶部不锈钢球
   const ball = new THREE.Mesh(
@@ -275,6 +310,7 @@ export function initVizFlag(): void {
     poleMat
   );
   ball.position.y = 1.4 + POLE_HEIGHT + 0.3;
+  ball.castShadow = true;
   group.add(ball);
 
   // 4. 红旗（纯红 MeshStandardMaterial，简单可靠）
@@ -293,6 +329,7 @@ export function initVizFlag(): void {
     side: THREE.DoubleSide,
   }) as unknown as THREE.ShaderMaterial;
   flagMesh = new THREE.Mesh(flagGeo, flagMat);
+  flagMesh.castShadow = true; // 红旗产生阴影
   // 旗面顶部对齐旗杆顶部下方一点
   flagMesh.position.set(0, 1.4 + POLE_HEIGHT - flagH / 2 - 0.3, 0);
   group.add(flagMesh);
@@ -398,7 +435,10 @@ export function disposeVizFlag(): void {
     plazaMat = null;
     poleMat = null;
     podiumMat = null;
+    sunLight = null;
   }
+  // 恢复阴影设置
+  renderer.shadowMap.enabled = savedShadowEnabled;
   // 恢复相机状态
   if (savedCam) {
     camState.distance = savedCam.distance;
