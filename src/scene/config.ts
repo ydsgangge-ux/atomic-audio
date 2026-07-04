@@ -178,9 +178,9 @@ export const ROWS = 100;
  *   ring       — 频谱光环（多层同心圆环，每层一个频段）
  *   particles  — 粒子云（GPU 粒子，音频驱动运动）
  */
-export type VizMode = 'pillars' | 'sphere' | 'ring' | 'particles' | 'blackhole' | 'saturn' | 'smoke' | 'tesseract' | 'tron' | 'fireworks' | 'brick' | 'armillary' | 'stage' | 'underwater' | 'flag';
+export type VizMode = 'pillars' | 'sphere' | 'ring' | 'particles' | 'blackhole' | 'saturn' | 'smoke' | 'tesseract' | 'tron' | 'fireworks' | 'brick' | 'armillary' | 'stage' | 'underwater' | 'flag' | 'drum';
 const VIZ_KEY = 'atomic-audio-viz';
-const VALID_VIZ: VizMode[] = ['pillars', 'sphere', 'ring', 'particles', 'blackhole', 'saturn', 'smoke', 'tesseract', 'tron', 'fireworks', 'brick', 'armillary', 'stage', 'underwater', 'flag'];
+const VALID_VIZ: VizMode[] = ['pillars', 'sphere', 'ring', 'particles', 'blackhole', 'saturn', 'smoke', 'tesseract', 'tron', 'fireworks', 'brick', 'armillary', 'stage', 'underwater', 'flag', 'drum'];
 function loadViz(): VizMode {
   try {
     const saved = localStorage.getItem(VIZ_KEY) as VizMode | null;
