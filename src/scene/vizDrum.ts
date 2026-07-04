@@ -19,7 +19,8 @@ export interface DrumParams {
   sandAmount: number; // 沙子数量倍率
   skinAmp: number;    // 鼓皮振幅
   gravity: number;    // 重力倍率
-  spin: number;       // 鼓旋转速度
+  spin: number;       // 鼓旋转速度（保留接口，已禁用）
+  sandHue: number;    // 沙子色相 0-1
 }
 
 export const VIZ_DRUM_PARAMS: DrumParams = {
@@ -27,12 +28,14 @@ export const VIZ_DRUM_PARAMS: DrumParams = {
   skinAmp: 1.0,
   gravity: 1.0,
   spin: 1.0,
+  sandHue: 0.12, // 默认暖黄
 };
 
 let group: THREE.Group | null = null;
 let drumSkin: THREE.Mesh | null = null;
 let skinBasePositions: Float32Array | null = null; // 原始顶点（水平面 xz）
 let sandPoints: THREE.Points | null = null;
+let sandMat: THREE.PointsMaterial | null = null;
 let sandPos: Float32Array | null = null;
 let sandVel: Float32Array | null = null;
 let sandCount = 0;
@@ -115,9 +118,9 @@ uniform vec3 uSkinColor;
 varying float vH;
 varying vec3 vNormal;
 void main() {
-  float shade = 0.7 + 0.3 * smoothstep(-1.0, 1.5, vH);
-  float light = 0.6 + 0.4 * max(0.0, vNormal.y);
-  vec3 col = uSkinColor * shade * light;
+  // 哑光鼓皮：固定柔光，不随高度发光
+  float light = 0.55 + 0.45 * max(0.0, vNormal.y);
+  vec3 col = uSkinColor * light;
   gl_FragColor = vec4(col, 0.95);
 }
 `;
@@ -128,6 +131,10 @@ export function setDrumParam(key: keyof DrumParams, value: number): void {
     sandCount = Math.floor(MAX_SAND * VIZ_DRUM_PARAMS.sandAmount * currentVizQualityAdapt().particlesMul);
     sandCount = Math.max(80, Math.min(MAX_SAND, sandCount));
     sandPoints.geometry.setDrawRange(0, sandCount);
+  }
+  if (key === 'sandHue' && sandMat) {
+    const c = new THREE.Color().setHSL(value, 0.85, 0.6);
+    sandMat.color.copy(c);
   }
 }
 
@@ -140,7 +147,7 @@ export function initVizDrum(): void {
   savedCam = { distance: camState.distance, azimuth: camState.azimuth, elevation: camState.elevation, autoSpin: camState.autoSpin };
   camState.distance = 30;
   camState.elevation = 0.55;
-  camState.autoSpin = 0.04;
+  camState.autoSpin = 0; // 鼓不旋转
 
   // 1. 鼓身（薄圆柱侧壁）
   const bodyMat = new THREE.ShaderMaterial({
@@ -197,12 +204,15 @@ export function initVizDrum(): void {
   const sandGeo = new THREE.BufferGeometry();
   sandGeo.setAttribute('position', new THREE.BufferAttribute(sandPos, 3));
   sandGeo.setDrawRange(0, sandCount);
-  const sandMat = new THREE.PointsMaterial({
-    color: 0xd4b896,
-    size: 0.12,
+  const sandColor = new THREE.Color().setHSL(VIZ_DRUM_PARAMS.sandHue, 0.85, 0.6);
+  sandMat = new THREE.PointsMaterial({
+    color: sandColor,
+    size: 0.14,
     sizeAttenuation: true,
     transparent: true,
     opacity: 0.95,
+    blending: THREE.AdditiveBlending, // 发光叠加
+    depthWrite: false,
   });
   sandPoints = new THREE.Points(sandGeo, sandMat);
   group.add(sandPoints);
@@ -231,8 +241,7 @@ export function updateVizDrum(
   const t = now * 0.001 * VIZ_DRUM_PARAMS.spin;
   const safeDt = Math.min(dt, 0.033) / 1000;
 
-  // 鼓缓慢旋转
-  group.rotation.y += (dt / 1000) * 0.08 * VIZ_DRUM_PARAMS.spin;
+  // 鼓不旋转（spin 参数仅影响动画相位速度）
 
   // 1. 更新鼓皮顶点（频谱径向驱动）
   const pos = drumSkin.geometry.attributes.position.array as Float32Array;
@@ -251,50 +260,50 @@ export function updateVizDrum(
   drumSkin.geometry.attributes.position.needsUpdate = true;
   drumSkin.geometry.computeVertexNormals();
 
-  // 2. 沙子物理
+  // 2. 沙子物理（重力 + 碰撞反弹）
   const gravity = 25 * VIZ_DRUM_PARAMS.gravity;
   const bass = data.subBass + data.bass;
   for (let i = 0; i < sandCount; i++) {
     const ix = i * 3;
     const px = sandPos[ix];
-    const py = sandPos[ix + 1];
     const pz = sandPos[ix + 2];
     const r = Math.sqrt(px * px + pz * pz);
     const surfaceH = drumHeightAt(r);
     const surfaceY = DRUM_TOP_Y + surfaceH;
-    const prevSurfaceH = prevDrumH[i % vertCount]; // 近似用同索引顶点的上一帧高度
+    const prevSurfaceH = prevDrumH![i % vertCount];
     const prevSurfaceY = DRUM_TOP_Y + prevSurfaceH;
     const drumVel = safeDt > 0 ? (surfaceY - prevSurfaceY) / safeDt : 0;
 
-    if (py <= surfaceY + 0.03) {
-      // 在鼓皮表面
+    // 先施加重力 + 更新位置（无论在表面还是空中）
+    sandVel[ix + 1] -= gravity * safeDt;
+    sandPos[ix + 1] += sandVel[ix + 1] * safeDt;
+    sandPos[ix] += sandVel[ix] * safeDt;
+    sandPos[ix + 2] += sandVel[ix + 2] * safeDt;
+
+    // 碰撞检测：落到鼓面以下
+    if (sandPos[ix + 1] <= surfaceY) {
       sandPos[ix + 1] = surfaceY;
       if (drumVel > 1.5) {
-        // 鼓皮向上冲击：沙粒弹起
+        // 鼓面向上冲击：沙粒弹起
         sandVel[ix + 1] = Math.min(drumVel * 0.9 + bass * 3.5 + Math.random() * 1.2, 18);
         sandVel[ix] += (Math.random() - 0.5) * bass * 1.2;
         sandVel[ix + 2] += (Math.random() - 0.5) * bass * 1.2;
       } else {
         // 静止跟随鼓面
         sandVel[ix + 1] = drumVel * 0.4;
-        sandVel[ix] *= 0.7;
-        sandVel[ix + 2] *= 0.7;
+        sandVel[ix] *= 0.6;
+        sandVel[ix + 2] *= 0.6;
       }
-    } else {
-      // 空中：受重力
-      sandVel[ix + 1] -= gravity * safeDt;
-      sandPos[ix + 1] += sandVel[ix + 1] * safeDt;
-      sandPos[ix] += sandVel[ix] * safeDt;
-      sandPos[ix + 2] += sandVel[ix + 2] * safeDt;
-      // 超出鼓面范围拉回
-      const newR = Math.sqrt(sandPos[ix] * sandPos[ix] + sandPos[ix + 2] * sandPos[ix + 2]);
-      if (newR > DRUM_RADIUS * 0.96) {
-        const scale = (DRUM_RADIUS * 0.96) / newR;
-        sandPos[ix] *= scale;
-        sandPos[ix + 2] *= scale;
-        sandVel[ix] *= -0.3;
-        sandVel[ix + 2] *= -0.3;
-      }
+    }
+
+    // 超出鼓面范围拉回
+    const newR = Math.sqrt(sandPos[ix] * sandPos[ix] + sandPos[ix + 2] * sandPos[ix + 2]);
+    if (newR > DRUM_RADIUS * 0.96) {
+      const scale = (DRUM_RADIUS * 0.96) / newR;
+      sandPos[ix] *= scale;
+      sandPos[ix + 2] *= scale;
+      sandVel[ix] *= -0.3;
+      sandVel[ix + 2] *= -0.3;
     }
   }
   sandPoints.geometry.attributes.position.needsUpdate = true;
@@ -326,6 +335,7 @@ export function disposeVizDrum(): void {
     drumSkin = null;
     skinBasePositions = null;
     sandPoints = null;
+    sandMat = null;
     sandPos = null;
     sandVel = null;
     prevDrumH = null;
