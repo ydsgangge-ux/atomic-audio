@@ -839,6 +839,7 @@ if (!desktop?.isWallpaperMode) {
   bindRange('tune-drum-grav', 'val-drum-grav', v => v.toFixed(2), v => { setDrumParam('gravity', v); saveVizParam('drum', 'gravity', v); });
   bindRange('tune-drum-spin', 'val-drum-spin', v => v.toFixed(2), v => { setDrumParam('spin', v); saveVizParam('drum', 'spin', v); });
   bindRange('tune-drum-hue', 'val-drum-hue', v => v.toFixed(2), v => { setDrumParam('sandHue', v); saveVizParam('drum', 'sandHue', v); });
+  bindRange('tune-drum-glow', 'val-drum-glow', v => v.toFixed(2), v => { setDrumParam('sandGlow', v); saveVizParam('drum', 'sandGlow', v); });
 
   // 从 localStorage 恢复参数并应用到当前模式 + 更新 UI 滑块
   {
@@ -893,6 +894,7 @@ if (!desktop?.isWallpaperMode) {
       { mode: 'drum', key: 'gravity', sliderId: 'tune-drum-grav', valId: 'val-drum-grav', setter: (k, v) => setDrumParam(k as any, v), fmt: v => v.toFixed(2) },
       { mode: 'drum', key: 'spin', sliderId: 'tune-drum-spin', valId: 'val-drum-spin', setter: (k, v) => setDrumParam(k as any, v), fmt: v => v.toFixed(2) },
       { mode: 'drum', key: 'sandHue', sliderId: 'tune-drum-hue', valId: 'val-drum-hue', setter: (k, v) => setDrumParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'drum', key: 'sandGlow', sliderId: 'tune-drum-glow', valId: 'val-drum-glow', setter: (k, v) => setDrumParam(k as any, v), fmt: v => v.toFixed(2) },
     ];
     for (const item of applyAndSync) {
       if (item.mode !== mode) continue;

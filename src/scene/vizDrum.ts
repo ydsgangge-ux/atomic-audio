@@ -21,6 +21,7 @@ export interface DrumParams {
   gravity: number;    // 重力倍率
   spin: number;       // 鼓旋转速度（保留接口，已禁用）
   sandHue: number;    // 沙子色相 0-1
+  sandGlow: number;   // 沙子发光强度 0-2
 }
 
 export const VIZ_DRUM_PARAMS: DrumParams = {
@@ -28,7 +29,8 @@ export const VIZ_DRUM_PARAMS: DrumParams = {
   skinAmp: 1.0,
   gravity: 1.0,
   spin: 1.0,
-  sandHue: 0.12, // 默认暖黄
+  sandHue: 0.12,  // 默认暖黄
+  sandGlow: 1.0,
 };
 
 let group: THREE.Group | null = null;
@@ -50,24 +52,18 @@ const MAX_SAND = 4000;
 const RING_BANDS = Math.min(COLS, 96); // 径向频谱环数
 
 /**
- * 鼓面高度函数：根据顶点到中心的半径 r，查 colMag 频谱。
+ * 鼓面高度函数：根据顶点到中心的半径 r，线性插值查 colMag 频谱。
  * 中心对应低频（colMag 前段），边缘对应高频（colMag 后段）。
- * 边缘（r>=R）固定为 0，保证鼓皮边缘固定。
+ * 线性插值保证平滑弧形，无尖角。边缘（r>=R）固定为 0。
  */
 function drumHeightAt(r: number): number {
   if (!colMagRef) return 0;
   const norm = Math.max(0, Math.min(1, r / DRUM_RADIUS)); // 0~1
-  const band = Math.min(RING_BANDS - 1, Math.floor(norm * RING_BANDS));
-  // 取该环附近几个频段平滑
-  let v = 0;
-  let w = 0;
-  for (let k = -1; k <= 1; k++) {
-    const idx = Math.max(0, Math.min(COLS - 1, band + k));
-    const wgt = k === 0 ? 2 : 1;
-    v += colMagRef[idx] * wgt;
-    w += wgt;
-  }
-  v /= w;
+  const fIdx = norm * (COLS - 1);
+  const i0 = Math.floor(fIdx);
+  const i1 = Math.min(COLS - 1, i0 + 1);
+  const frac = fIdx - i0;
+  const v = colMagRef[i0] * (1 - frac) + colMagRef[i1] * frac;
   const falloff = Math.max(0, 1 - norm);          // 边缘衰减
   return v * VIZ_DRUM_PARAMS.skinAmp * 4.0 * falloff * (0.4 + 0.6 * falloff);
 }
@@ -135,6 +131,10 @@ export function setDrumParam(key: keyof DrumParams, value: number): void {
   if (key === 'sandHue' && sandMat) {
     const c = new THREE.Color().setHSL(value, 0.85, 0.6);
     sandMat.color.copy(c);
+  }
+  if (key === 'sandGlow' && sandMat) {
+    // 发光强度通过 opacity + 倍增颜色实现
+    sandMat.opacity = Math.min(1, 0.5 + value * 0.5);
   }
 }
 
@@ -210,7 +210,7 @@ export function initVizDrum(): void {
     size: 0.14,
     sizeAttenuation: true,
     transparent: true,
-    opacity: 0.95,
+    opacity: Math.min(1, 0.5 + VIZ_DRUM_PARAMS.sandGlow * 0.5),
     blending: THREE.AdditiveBlending, // 发光叠加
     depthWrite: false,
   });
@@ -280,8 +280,8 @@ export function updateVizDrum(
     sandPos[ix] += sandVel[ix] * safeDt;
     sandPos[ix + 2] += sandVel[ix + 2] * safeDt;
 
-    // 碰撞检测：落到鼓面以下
-    if (sandPos[ix + 1] <= surfaceY) {
+    // 碰撞检测：仅当沙粒下落且低于鼓面时才反弹（向上飞时不阻挡）
+    if (sandPos[ix + 1] <= surfaceY && sandVel[ix + 1] <= 0) {
       sandPos[ix + 1] = surfaceY;
       if (drumVel > 1.5) {
         // 鼓面向上冲击：沙粒弹起
