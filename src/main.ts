@@ -43,7 +43,6 @@ import { initVizArmillary, updateVizArmillary, applyThemeToVizArmillary, dispose
 import { initVizStage, updateVizStage, applyThemeToVizStage, disposeVizStage, setStageParam, VIZ_STAGE_PARAMS } from './scene/vizStage.js';
 import { initVizUnderwater, updateVizUnderwater, applyThemeToVizUnderwater, disposeVizUnderwater, setUnderwaterParam, VIZ_UW_PARAMS } from './scene/vizUnderwater.js';
 import { initVizFlag, updateVizFlag, applyThemeToVizFlag, disposeVizFlag, setFlagParam, VIZ_FLAG_PARAMS } from './scene/vizFlag.js';
-import { initVizDrum, updateVizDrum, applyThemeToVizDrum, disposeVizDrum, setDrumParam, VIZ_DRUM_PARAMS } from './scene/vizDrum.js';
 import {
   audioState, onStatusChange, setSensitivity, startSystemAudio,
   startMic, stopMic, startDemo, stopDemo, sampleSpectrum, detectTransients,
@@ -76,7 +75,6 @@ initPostFX();
   else if (m === 'stage' && saved.stage) Object.assign(VIZ_STAGE_PARAMS, saved.stage);
   else if (m === 'underwater' && saved.underwater) Object.assign(VIZ_UW_PARAMS, saved.underwater);
   else if (m === 'flag' && saved.flag) Object.assign(VIZ_FLAG_PARAMS, saved.flag);
-  else if (m === 'drum' && saved.drum) Object.assign(VIZ_DRUM_PARAMS, saved.drum);
 }
 const _initViz = getVizMode();
 if (_initViz === 'sphere') initVizSphere();
@@ -93,7 +91,6 @@ else if (_initViz === 'armillary') initVizArmillary();
 else if (_initViz === 'stage') initVizStage();
 else if (_initViz === 'underwater') initVizUnderwater();
 else if (_initViz === 'flag') initVizFlag();
-else if (_initViz === 'drum') initVizDrum();
 
 /** 主题切换时同步应用到当前可视化模式 */
 function applyThemeToCurrentViz(): void {
@@ -112,7 +109,6 @@ function applyThemeToCurrentViz(): void {
   else if (m === 'stage') applyThemeToVizStage();
   else if (m === 'underwater') applyThemeToVizUnderwater();
   else if (m === 'flag') applyThemeToVizFlag();
-  else if (m === 'drum') applyThemeToVizDrum();
   // pillars 模式由 applyThemeToTerrain 处理
   applyThemeToTerrain();
 }
@@ -313,7 +309,6 @@ function loop(): void {
   else if (_viz === 'stage') updateVizStage(now, dt, data);
   else if (_viz === 'underwater') updateVizUnderwater(now, dt, data);
   else if (_viz === 'flag') updateVizFlag(now, dt, data);
-  else if (_viz === 'drum') updateVizDrum(now, dt, data);
   else updateTerrain(now, dt, data);
   updateStars(dt);
   updateMeteors(dtk);
@@ -667,7 +662,7 @@ if (!desktop?.isWallpaperMode) {
       pillars: '柱状阵列', sphere: '呼吸球', ring: '频谱光环', particles: '粒子云',
       blackhole: '黑洞', saturn: '土星', smoke: '烟雾', tesseract: '四维空间',
       tron: '光轮隧道', fireworks: '烟花夜空', brick: '掌机赛车',
-      armillary: '浑天仪', stage: '舞台灯光秀', underwater: '海底场景', flag: '广场升旗', drum: '巨星大鼓',
+      armillary: '浑天仪', stage: '舞台灯光秀', underwater: '海底场景', flag: '广场升旗',
     };
     if (valViz) valViz.textContent = vizLabel[m];
     // 切换专属调参面板的显隐
@@ -833,14 +828,6 @@ if (!desktop?.isWallpaperMode) {
   bindRange('tune-flag-wave', 'val-flag-wave', v => v.toFixed(2), v => { setFlagParam('waveAmp', v); saveVizParam('flag', 'waveAmp', v); });
   bindRange('tune-flag-spin', 'val-flag-spin', v => v.toFixed(2), v => { setFlagParam('spin', v); saveVizParam('flag', 'spin', v); });
 
-  // 巨星大鼓
-  bindRange('tune-drum-sand', 'val-drum-sand', v => v.toFixed(2), v => { setDrumParam('sandAmount', v); saveVizParam('drum', 'sandAmount', v); });
-  bindRange('tune-drum-amp', 'val-drum-amp', v => v.toFixed(2), v => { setDrumParam('skinAmp', v); saveVizParam('drum', 'skinAmp', v); });
-  bindRange('tune-drum-grav', 'val-drum-grav', v => v.toFixed(2), v => { setDrumParam('gravity', v); saveVizParam('drum', 'gravity', v); });
-  bindRange('tune-drum-spin', 'val-drum-spin', v => v.toFixed(2), v => { setDrumParam('spin', v); saveVizParam('drum', 'spin', v); });
-  bindRange('tune-drum-hue', 'val-drum-hue', v => v.toFixed(2), v => { setDrumParam('sandHue', v); saveVizParam('drum', 'sandHue', v); });
-  bindRange('tune-drum-glow', 'val-drum-glow', v => v.toFixed(2), v => { setDrumParam('sandGlow', v); saveVizParam('drum', 'sandGlow', v); });
-
   // 从 localStorage 恢复参数并应用到当前模式 + 更新 UI 滑块
   {
     const saved = loadVizParams();
@@ -889,12 +876,6 @@ if (!desktop?.isWallpaperMode) {
       { mode: 'flag', key: 'flagSize', sliderId: 'tune-flag-size', valId: 'val-flag-size', setter: (k, v) => setFlagParam(k as any, v), fmt: v => v.toFixed(2) },
       { mode: 'flag', key: 'waveAmp', sliderId: 'tune-flag-wave', valId: 'val-flag-wave', setter: (k, v) => setFlagParam(k as any, v), fmt: v => v.toFixed(2) },
       { mode: 'flag', key: 'spin', sliderId: 'tune-flag-spin', valId: 'val-flag-spin', setter: (k, v) => setFlagParam(k as any, v), fmt: v => v.toFixed(2) },
-      { mode: 'drum', key: 'sandAmount', sliderId: 'tune-drum-sand', valId: 'val-drum-sand', setter: (k, v) => setDrumParam(k as any, v), fmt: v => v.toFixed(2) },
-      { mode: 'drum', key: 'skinAmp', sliderId: 'tune-drum-amp', valId: 'val-drum-amp', setter: (k, v) => setDrumParam(k as any, v), fmt: v => v.toFixed(2) },
-      { mode: 'drum', key: 'gravity', sliderId: 'tune-drum-grav', valId: 'val-drum-grav', setter: (k, v) => setDrumParam(k as any, v), fmt: v => v.toFixed(2) },
-      { mode: 'drum', key: 'spin', sliderId: 'tune-drum-spin', valId: 'val-drum-spin', setter: (k, v) => setDrumParam(k as any, v), fmt: v => v.toFixed(2) },
-      { mode: 'drum', key: 'sandHue', sliderId: 'tune-drum-hue', valId: 'val-drum-hue', setter: (k, v) => setDrumParam(k as any, v), fmt: v => v.toFixed(2) },
-      { mode: 'drum', key: 'sandGlow', sliderId: 'tune-drum-glow', valId: 'val-drum-glow', setter: (k, v) => setDrumParam(k as any, v), fmt: v => v.toFixed(2) },
     ];
     for (const item of applyAndSync) {
       if (item.mode !== mode) continue;
