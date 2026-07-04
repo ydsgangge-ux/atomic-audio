@@ -1,8 +1,10 @@
 /**
- * 可视化模式：超级巨星大鼓（Drum）
+ * 可视化模式：巨星大鼓（Drum）
  *
- * 一个巨大的鼓，鼓皮随低音上下鼓动，鼓皮上铺着一层沙子。
- * 敲鼓（低音冲击）时沙子会被弹起跳动。
+ * 整个圆形大平面就是鼓面，像柱状阵列那样按音频频谱整体跳动。
+ * 鼓面按径向分成多个同心环，中心对应低频、边缘对应高频，
+ * colMag 频谱数组驱动每个环的高度，整个鼓面像水波/鼓点一样起伏。
+ * 鼓面上铺着一层沙子，随鼓面起伏跳动。
  *
  * 画质（particlesMul）与「沙子数量」滑块共同决定沙粒多少。
  *
@@ -11,7 +13,7 @@
 import * as THREE from 'three';
 import { scene, camState } from './sceneSetup.js';
 import { currentTheme } from './themes.js';
-import { currentVizQualityAdapt } from './config.js';
+import { currentVizQualityAdapt, COLS } from './config.js';
 
 export interface DrumParams {
   sandAmount: number; // 沙子数量倍率
@@ -29,24 +31,42 @@ export const VIZ_DRUM_PARAMS: DrumParams = {
 
 let group: THREE.Group | null = null;
 let drumSkin: THREE.Mesh | null = null;
-let skinBasePositions: Float32Array | null = null;
+let skinBasePositions: Float32Array | null = null; // 原始顶点（水平面 xz）
 let sandPoints: THREE.Points | null = null;
 let sandPos: Float32Array | null = null;
 let sandVel: Float32Array | null = null;
 let sandCount = 0;
-// 保存切换前的相机状态，dispose 时恢复
+let colMagRef: Float32Array | null = null; // 当前频谱引用
+// 保存切换前的相机状态
 let savedCam: { distance: number; azimuth: number; elevation: number; autoSpin: number } | null = null;
 
-const DRUM_RADIUS = 8;
-const DRUM_HEIGHT = 6;
-const DRUM_TOP_Y = DRUM_HEIGHT; // 鼓皮所在世界高度
-const MAX_SAND = 3000;
+const DRUM_RADIUS = 14;       // 大鼓半径（整个画面主体）
+const DRUM_THICKNESS = 1.2;   // 鼓身厚度
+const DRUM_TOP_Y = 0;         // 鼓皮在世界 y=0（便于沙子物理）
+const MAX_SAND = 4000;
+const RING_BANDS = Math.min(COLS, 96); // 径向频谱环数
 
-// 鼓皮振动函数：返回局部 z 位移（旋转后即世界 y 方向）
-// 中心振幅最大，边缘（r=R）固定为 0
-function drumHeightAt(r: number, t: number, bass: number): number {
-  const falloff = Math.max(0, 1 - r / DRUM_RADIUS);
-  return bass * VIZ_DRUM_PARAMS.skinAmp * 1.6 * falloff * Math.sin(t * 6.0);
+/**
+ * 鼓面高度函数：根据顶点到中心的半径 r，查 colMag 频谱。
+ * 中心对应低频（colMag 前段），边缘对应高频（colMag 后段）。
+ * 边缘（r>=R）固定为 0，保证鼓皮边缘固定。
+ */
+function drumHeightAt(r: number): number {
+  if (!colMagRef) return 0;
+  const norm = Math.max(0, Math.min(1, r / DRUM_RADIUS)); // 0~1
+  const band = Math.min(RING_BANDS - 1, Math.floor(norm * RING_BANDS));
+  // 取该环附近几个频段平滑
+  let v = 0;
+  let w = 0;
+  for (let k = -1; k <= 1; k++) {
+    const idx = Math.max(0, Math.min(COLS - 1, band + k));
+    const wgt = k === 0 ? 2 : 1;
+    v += colMagRef[idx] * wgt;
+    w += wgt;
+  }
+  v /= w;
+  const falloff = Math.max(0, 1 - norm);          // 边缘衰减
+  return v * VIZ_DRUM_PARAMS.skinAmp * 4.0 * falloff * (0.4 + 0.6 * falloff);
 }
 
 /* ───────── 鼓身 shader（木纹 + 金属箍） ───────── */
@@ -69,47 +89,44 @@ varying vec2 vUv;
 varying vec3 vNormal;
 varying vec3 vViewDir;
 void main() {
-  // 木纹：纵向条纹 + 细微噪点
-  float wood = 0.85 + 0.15 * sin(vUv.x * 40.0);
-  float grain = 0.95 + 0.05 * sin(vUv.y * 200.0);
+  float wood = 0.85 + 0.15 * sin(vUv.x * 60.0);
+  float grain = 0.95 + 0.05 * sin(vUv.y * 300.0);
   vec3 body = uBodyColor * wood * grain;
-  // 上下金属箍（uv.y 接近 0 或 1）
-  float hoop = smoothstep(0.92, 0.97, vUv.y) + smoothstep(0.08, 0.03, vUv.y);
-  // 金属箍反光
+  float hoop = smoothstep(0.9, 0.97, vUv.y) + smoothstep(0.1, 0.03, vUv.y);
   float fres = pow(1.0 - max(0.0, dot(vNormal, vViewDir)), 2.0);
   vec3 hoopCol = uHoopColor * (0.6 + fres * 0.8);
   vec3 col = mix(body, hoopCol, clamp(hoop, 0.0, 1.0));
-  // 侧面圆柱反射
-  float band = smoothstep(0.5, 0.0, abs(fract(vUv.x * 8.0) - 0.5));
-  col += uHoopColor * band * 0.08;
   gl_FragColor = vec4(col, 1.0);
 }
 `;
 
-/* ───────── 鼓皮 shader（半透明膜，带振动明暗；顶点位移由 CPU 完成） ───────── */
+/* ───────── 鼓皮 shader（顶点位移由 CPU 完成，明暗随高度） ───────── */
 const skinVS = `
 varying float vH;
+varying vec3 vNormal;
 void main() {
-  vH = position.y; // CPU 已将鼓皮高度写入 y
+  vH = position.y;
+  vNormal = normalize(normalMatrix * normal);
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 }
 `;
 const skinFS = `
 uniform vec3 uSkinColor;
 varying float vH;
+varying vec3 vNormal;
 void main() {
-  float shade = 0.8 + 0.2 * smoothstep(-0.5, 0.5, vH);
-  vec3 col = uSkinColor * shade;
-  gl_FragColor = vec4(col, 0.92);
+  float shade = 0.7 + 0.3 * smoothstep(-1.0, 1.5, vH);
+  float light = 0.6 + 0.4 * max(0.0, vNormal.y);
+  vec3 col = uSkinColor * shade * light;
+  gl_FragColor = vec4(col, 0.95);
 }
 `;
 
 export function setDrumParam(key: keyof DrumParams, value: number): void {
   VIZ_DRUM_PARAMS[key] = value;
-  // sandAmount 改变激活沙粒数量（实时，无需重建）
   if (key === 'sandAmount' && sandPoints) {
     sandCount = Math.floor(MAX_SAND * VIZ_DRUM_PARAMS.sandAmount * currentVizQualityAdapt().particlesMul);
-    sandCount = Math.max(50, Math.min(MAX_SAND, sandCount));
+    sandCount = Math.max(80, Math.min(MAX_SAND, sandCount));
     sandPoints.geometry.setDrawRange(0, sandCount);
   }
 }
@@ -120,49 +137,42 @@ export function initVizDrum(): void {
   const theme = currentTheme();
   const qa = currentVizQualityAdapt();
 
-  // 保存相机状态，调整到适合观看大鼓的角度
   savedCam = { distance: camState.distance, azimuth: camState.azimuth, elevation: camState.elevation, autoSpin: camState.autoSpin };
-  camState.distance = 24;
-  camState.elevation = 0.35;
-  camState.autoSpin = 0.08;
+  camState.distance = 30;
+  camState.elevation = 0.55;
+  camState.autoSpin = 0.04;
 
-  // 1. 鼓身（圆柱侧壁）
+  // 1. 鼓身（薄圆柱侧壁）
   const bodyMat = new THREE.ShaderMaterial({
     uniforms: {
-      uBodyColor: { value: new THREE.Color(0x4a2a18) }, // 深木色
-      uHoopColor: { value: new THREE.Color(0xb8a060) }, // 金色金属箍
+      uBodyColor: { value: new THREE.Color(0x4a2a18) },
+      uHoopColor: { value: new THREE.Color(0xb8a060) },
     },
     vertexShader: drumBodyVS,
     fragmentShader: drumBodyFS,
     side: THREE.DoubleSide,
   });
   const body = new THREE.Mesh(
-    new THREE.CylinderGeometry(DRUM_RADIUS, DRUM_RADIUS, DRUM_HEIGHT, 64, 1, true),
+    new THREE.CylinderGeometry(DRUM_RADIUS, DRUM_RADIUS, DRUM_THICKNESS, 96, 1, true),
     bodyMat
   );
-  body.position.y = DRUM_HEIGHT / 2;
+  body.position.y = -DRUM_THICKNESS / 2;
   group.add(body);
 
-  // 鼓底（封闭底面，深色）
+  // 鼓底
   const bottomMat = new THREE.MeshBasicMaterial({ color: 0x2a1a10, side: THREE.DoubleSide });
-  const bottom = new THREE.Mesh(
-    new THREE.CircleGeometry(DRUM_RADIUS, 64),
-    bottomMat
-  );
+  const bottom = new THREE.Mesh(new THREE.CircleGeometry(DRUM_RADIUS, 96), bottomMat);
   bottom.rotation.x = Math.PI / 2;
-  bottom.position.y = 0;
+  bottom.position.y = -DRUM_THICKNESS;
   group.add(bottom);
 
-  // 2. 鼓皮（顶部圆形膜，顶点位移振动）
-  const skinSeg = Math.max(32, Math.floor(64 * qa.segmentsMul));
+  // 2. 鼓皮（圆形平面，水平放置，CPU 顶点位移）
+  const skinSeg = Math.max(64, Math.floor(128 * qa.segmentsMul));
   const skinGeo = new THREE.CircleGeometry(DRUM_RADIUS, skinSeg);
-  // CircleGeometry 在 xy 平面，旋转到水平（xz 平面），法线朝上
-  skinGeo.rotateX(-Math.PI / 2);
+  skinGeo.rotateX(-Math.PI / 2); // 水平，法线朝上
   skinBasePositions = (skinGeo.attributes.position.array as Float32Array).slice();
   const skinMat = new THREE.ShaderMaterial({
-    uniforms: {
-      uSkinColor: { value: new THREE.Color(0xe8d8b8) }, // 米色鼓皮
-    },
+    uniforms: { uSkinColor: { value: new THREE.Color(0xe8d8b8) } },
     vertexShader: skinVS,
     fragmentShader: skinFS,
     transparent: true,
@@ -172,28 +182,24 @@ export function initVizDrum(): void {
   drumSkin.position.y = DRUM_TOP_Y;
   group.add(drumSkin);
 
-  // 3. 沙子粒子系统
+  // 3. 沙子粒子系统（预分配 MAX_SAND，动态 drawRange）
   sandCount = Math.floor(MAX_SAND * VIZ_DRUM_PARAMS.sandAmount * qa.particlesMul);
-  sandCount = Math.max(50, Math.min(MAX_SAND, sandCount));
+  sandCount = Math.max(80, Math.min(MAX_SAND, sandCount));
   sandPos = new Float32Array(MAX_SAND * 3);
   sandVel = new Float32Array(MAX_SAND * 3);
   for (let i = 0; i < MAX_SAND; i++) {
-    // 在鼓皮圆形范围内随机分布
     const ang = Math.random() * Math.PI * 2;
-    const rad = Math.sqrt(Math.random()) * DRUM_RADIUS * 0.92;
+    const rad = Math.sqrt(Math.random()) * DRUM_RADIUS * 0.95;
     sandPos[i * 3] = Math.cos(ang) * rad;
     sandPos[i * 3 + 1] = DRUM_TOP_Y + 0.05;
     sandPos[i * 3 + 2] = Math.sin(ang) * rad;
-    sandVel[i * 3] = 0;
-    sandVel[i * 3 + 1] = 0;
-    sandVel[i * 3 + 2] = 0;
   }
   const sandGeo = new THREE.BufferGeometry();
   sandGeo.setAttribute('position', new THREE.BufferAttribute(sandPos, 3));
   sandGeo.setDrawRange(0, sandCount);
   const sandMat = new THREE.PointsMaterial({
     color: 0xd4b896,
-    size: 0.13,
+    size: 0.12,
     sizeAttenuation: true,
     transparent: true,
     opacity: 0.95,
@@ -201,84 +207,89 @@ export function initVizDrum(): void {
   sandPoints = new THREE.Points(sandGeo, sandMat);
   group.add(sandPoints);
 
-  // 4. 地面（深色平面，衬托大鼓）
-  const groundMat = new THREE.MeshBasicMaterial({ color: theme.uBaseColor2.clone().multiplyScalar(1.5) });
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(120, 120), groundMat);
+  // 4. 地面（深色，衬托大鼓）
+  const groundMat = new THREE.MeshBasicMaterial({ color: theme.uBaseColor2.clone().multiplyScalar(1.2) });
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(160, 160), groundMat);
   ground.rotation.x = -Math.PI / 2;
-  ground.position.y = -0.01;
+  ground.position.y = -DRUM_THICKNESS - 0.02;
   group.add(ground);
 
   scene.add(group);
 }
 
-let prevT = 0;
-let prevBass = 0;
+// 上一帧鼓面高度缓存（用于计算鼓面向上速度，触发沙子弹起）
+let prevDrumH: Float32Array | null = null;
+let prevTime = 0;
 
 export function updateVizDrum(
   now: number,
   dt: number,
-  data: { subBass: number; bass: number; mid: number; highMid: number; brilliance: number }
+  data: { subBass: number; bass: number; mid: number; highMid: number; brilliance: number; colMag: Float32Array }
 ): void {
-  if (!group || !drumSkin || !sandPoints || !sandPos || !sandVel) return;
+  if (!group || !drumSkin || !sandPoints || !sandPos || !sandVel || !skinBasePositions) return;
+  colMagRef = data.colMag;
   const t = now * 0.001 * VIZ_DRUM_PARAMS.spin;
-  const bass = data.subBass + data.bass;
+  const safeDt = Math.min(dt, 0.033) / 1000;
 
   // 鼓缓慢旋转
-  group.rotation.y += dt * 0.1 * VIZ_DRUM_PARAMS.spin;
+  group.rotation.y += (dt / 1000) * 0.08 * VIZ_DRUM_PARAMS.spin;
 
-  // 1. 鼓皮顶点位移（CPU 完成，沙子物理共用同一函数）
-  if (skinBasePositions) {
-    const pos = drumSkin.geometry.attributes.position.array as Float32Array;
-    for (let i = 0; i < pos.length; i += 3) {
-      const bx = skinBasePositions[i];
-      const bz = skinBasePositions[i + 2];
-      const r = Math.sqrt(bx * bx + bz * bz);
-      const h = drumHeightAt(r, t, bass);
-      pos[i + 1] = h; // y 方向（鼓皮已水平放置）
-    }
-    drumSkin.geometry.attributes.position.needsUpdate = true;
+  // 1. 更新鼓皮顶点（频谱径向驱动）
+  const pos = drumSkin.geometry.attributes.position.array as Float32Array;
+  const vertCount = pos.length / 3;
+  if (!prevDrumH || prevDrumH.length !== vertCount) {
+    prevDrumH = new Float32Array(vertCount);
   }
+  for (let i = 0; i < pos.length; i += 3) {
+    const bx = skinBasePositions[i];
+    const bz = skinBasePositions[i + 2];
+    const r = Math.sqrt(bx * bx + bz * bz);
+    const h = drumHeightAt(r);
+    pos[i + 1] = h;
+    prevDrumH[i / 3] = h;
+  }
+  drumSkin.geometry.attributes.position.needsUpdate = true;
+  drumSkin.geometry.computeVertexNormals();
 
   // 2. 沙子物理
-  const gravity = 28 * VIZ_DRUM_PARAMS.gravity;
-  const safeDt = Math.min(dt, 0.033);
+  const gravity = 25 * VIZ_DRUM_PARAMS.gravity;
+  const bass = data.subBass + data.bass;
   for (let i = 0; i < sandCount; i++) {
     const ix = i * 3;
     const px = sandPos[ix];
     const py = sandPos[ix + 1];
     const pz = sandPos[ix + 2];
     const r = Math.sqrt(px * px + pz * pz);
-    const drumH = drumHeightAt(r, t, bass);
-    const prevDrumH = drumHeightAt(r, prevT, prevBass);
-    const surfaceY = DRUM_TOP_Y + drumH;
-    const prevSurfaceY = DRUM_TOP_Y + prevDrumH;
-    const drumVel = (surfaceY - prevSurfaceY) / Math.max(safeDt, 0.001);
+    const surfaceH = drumHeightAt(r);
+    const surfaceY = DRUM_TOP_Y + surfaceH;
+    const prevSurfaceH = prevDrumH[i % vertCount]; // 近似用同索引顶点的上一帧高度
+    const prevSurfaceY = DRUM_TOP_Y + prevSurfaceH;
+    const drumVel = safeDt > 0 ? (surfaceY - prevSurfaceY) / safeDt : 0;
 
-    if (py <= surfaceY + 0.02) {
-      // 在鼓皮表面：被向上鼓动时弹起
+    if (py <= surfaceY + 0.03) {
+      // 在鼓皮表面
       sandPos[ix + 1] = surfaceY;
-      if (drumVel > 0.5) {
-        // 鼓皮向上冲击：给沙粒冲量
-        sandVel[ix + 1] = drumVel * 1.4 + bass * 4.0 + Math.random() * 1.5;
-        // 一点水平扰动
-        sandVel[ix] += (Math.random() - 0.5) * bass * 1.5;
-        sandVel[ix + 2] += (Math.random() - 0.5) * bass * 1.5;
+      if (drumVel > 1.5) {
+        // 鼓皮向上冲击：沙粒弹起
+        sandVel[ix + 1] = Math.min(drumVel * 0.9 + bass * 3.5 + Math.random() * 1.2, 18);
+        sandVel[ix] += (Math.random() - 0.5) * bass * 1.2;
+        sandVel[ix + 2] += (Math.random() - 0.5) * bass * 1.2;
       } else {
-        // 静止在表面，跟随鼓皮
-        sandVel[ix + 1] = drumVel * 0.3;
-        sandVel[ix] *= 0.8;
-        sandVel[ix + 2] *= 0.8;
+        // 静止跟随鼓面
+        sandVel[ix + 1] = drumVel * 0.4;
+        sandVel[ix] *= 0.7;
+        sandVel[ix + 2] *= 0.7;
       }
     } else {
-      // 在空中：受重力
+      // 空中：受重力
       sandVel[ix + 1] -= gravity * safeDt;
       sandPos[ix + 1] += sandVel[ix + 1] * safeDt;
       sandPos[ix] += sandVel[ix] * safeDt;
       sandPos[ix + 2] += sandVel[ix + 2] * safeDt;
-      // 防止飞太远（超出鼓皮范围则拉回）
+      // 超出鼓面范围拉回
       const newR = Math.sqrt(sandPos[ix] * sandPos[ix] + sandPos[ix + 2] * sandPos[ix + 2]);
-      if (newR > DRUM_RADIUS * 0.95) {
-        const scale = (DRUM_RADIUS * 0.95) / newR;
+      if (newR > DRUM_RADIUS * 0.96) {
+        const scale = (DRUM_RADIUS * 0.96) / newR;
         sandPos[ix] *= scale;
         sandPos[ix + 2] *= scale;
         sandVel[ix] *= -0.3;
@@ -288,18 +299,14 @@ export function updateVizDrum(
   }
   sandPoints.geometry.attributes.position.needsUpdate = true;
 
-  prevT = t;
-  prevBass = bass;
+  prevTime = t;
 }
 
 export function applyThemeToVizDrum(): void {
   if (!group) return;
   const theme = currentTheme();
-  // 地面跟随主题
   const ground = group.children.find(c => c instanceof THREE.Mesh && c.geometry instanceof THREE.PlaneGeometry) as THREE.Mesh | undefined;
-  if (ground) {
-    (ground.material as THREE.MeshBasicMaterial).color.copy(theme.uBaseColor2).multiplyScalar(1.5);
-  }
+  if (ground) (ground.material as THREE.MeshBasicMaterial).color.copy(theme.uBaseColor2).multiplyScalar(1.2);
 }
 
 export function disposeVizDrum(): void {
@@ -321,8 +328,9 @@ export function disposeVizDrum(): void {
     sandPoints = null;
     sandPos = null;
     sandVel = null;
+    prevDrumH = null;
+    colMagRef = null;
   }
-  // 恢复相机状态
   if (savedCam) {
     camState.distance = savedCam.distance;
     camState.azimuth = savedCam.azimuth;
