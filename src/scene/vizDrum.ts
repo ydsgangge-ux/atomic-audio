@@ -117,7 +117,7 @@ void main() {
   // 哑光鼓皮：固定柔光，不随高度发光
   float light = 0.55 + 0.45 * max(0.0, vNormal.y);
   vec3 col = uSkinColor * light;
-  gl_FragColor = vec4(col, 0.95);
+  gl_FragColor = vec4(col, 1.0);
 }
 `;
 
@@ -182,7 +182,6 @@ export function initVizDrum(): void {
     uniforms: { uSkinColor: { value: new THREE.Color(0xe8d8b8) } },
     vertexShader: skinVS,
     fragmentShader: skinFS,
-    transparent: true,
     side: THREE.DoubleSide,
   });
   drumSkin = new THREE.Mesh(skinGeo, skinMat);
