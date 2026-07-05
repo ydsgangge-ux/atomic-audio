@@ -202,7 +202,12 @@ export function applyQualityToPostFX(): void {
 
 /** 渲染一帧（用后处理管线） */
 export function render(): void {
-  if (composer) {
+  // 检测万花筒模式（通过全局变量）
+  const kalCamera = (globalThis as any).__kalCamera;
+  if (kalCamera) {
+    // 万花筒模式：用正交相机渲染，跳过 composer
+    renderer.render(scene, kalCamera);
+  } else if (composer) {
     composer.render();
   } else {
     renderer.render(scene, camera);
