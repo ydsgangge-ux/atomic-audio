@@ -1,0 +1,314 @@
+/**
+ * vizKaleido.ts — 纯程序化万花筒 / 水晶爆炸 音频反应可视化
+ *
+ * 不依赖任何贴图素材，全部靠数学函数叠加：
+ *  1. 极坐标折叠 (theta -> mod -> mirror) 做出 N 重对称的万花筒结构
+ *  2. 背景符文层：同心环 + 放射辐条 + 极坐标网格菱形闪烁点，三层叠加
+ *     模拟参考图里那种密教符号纹样的密度感（不是精确复刻，是"数学花纹"）
+ *  3. 中心水晶爆炸：多层不同瓣数/不同旋转速度的星芒函数叠加 + HSV色相偏移，
+ *     制造"多层水晶面交错折射"的错觉，全部是2D图形叠加，没有真实3D碎片
+ *  4. 全屏挂载：plane 作为 camera 子节点，每帧根据 camera.fov/aspect
+ *     动态缩放，始终铺满可视区域，不需要额外监听 resize 事件
+ */
+import * as THREE from 'three';
+import { scene, camera, dynamicsState } from './sceneSetup.js';
+import { currentTheme } from './themes.js';
+
+export interface KaleidoParams {
+  segments: number;   // 万花筒对称重数 (6~16，偶数效果通常更规整)
+  speed: number;       // 基础旋转速度 (0~2)
+  glow: number;        // 整体亮度 (0.2~2)
+  density: number;     // 背景符文密度 (0.5~2)
+  hueBase: number;     // 中心水晶基础色相 0~1（0.28≈黄绿, 0.62≈蓝紫）
+}
+
+export const VIZ_KALEIDO_PARAMS: KaleidoParams = {
+  segments: 10,
+  speed: 1.0,
+  glow: 1.0,
+  density: 1.0,
+  hueBase: 0.28,
+};
+
+// ── 场景节点 ──
+let planeMesh: THREE.Mesh | null = null;
+let mat: THREE.ShaderMaterial | null = null;
+
+// ── 运动状态 ──
+let rotation = 0;
+let kick = 0;
+let prevBass = 0;
+const PLANE_DIST = 2.0; // 挂在相机前方的固定距离
+
+// =================================================================
+//  GLSL
+// =================================================================
+const vs = /* glsl */`
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}`;
+
+const fs = /* glsl */`
+precision highp float;
+uniform float uTime;
+uniform float uGlow;
+uniform float uBass;
+uniform float uMid;
+uniform float uTreble;
+uniform float uKick;
+uniform float uSegments;
+uniform float uRotation;
+uniform float uDensity;
+uniform float uHueBase;
+uniform vec3  uColor1;
+uniform vec3  uColor2;
+varying vec2 vUv;
+
+#define PI  3.14159265
+#define TAU 6.2831853
+
+vec3 hsv2rgb(vec3 c) {
+  vec4 K = vec4(1.0, 2.0/3.0, 1.0/3.0, 3.0);
+  vec3 p = abs(fract(c.xxx + K.xyz) * 6.0 - K.www);
+  return c.z * mix(K.xxx, clamp(p - K.xxx, 0.0, 1.0), c.y);
+}
+
+float hash1(float n) {
+  return fract(sin(n * 91.345) * 47453.5453);
+}
+
+float hash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+
+// 菱形轮廓（背景符文格点用）
+float diamondOutline(vec2 p, float size, float thickness) {
+  float d = abs(p.x) + abs(p.y) - size;
+  return smoothstep(thickness, 0.0, abs(d));
+}
+
+// ── 分区随机长度针状光线 ──
+// 把角度切成 sectorCount 个细扇区，每个扇区随机分配一个长度和闪烁相位，
+// 短的聚在中心形成密集毛刺，长的稀疏地扎到画面边缘 —— 这是"炸裂感"的核心
+// energy: 0~1，鼓点/低音输入，驱动瞬间长度暴增
+vec3 rayLayer(
+  float theta, float r, float sectorCount, float baseLen, float lenVar,
+  float width, float twinkleSpeed, float time, float energy, vec3 color
+) {
+  float sector = TAU / sectorCount;
+  float idx = floor(theta / sector);
+  float rnd  = hash1(idx);
+  float rnd2 = hash1(idx + 71.13);
+  float flick = 0.4 + 0.6 * (0.5 + 0.5 * sin(time * twinkleSpeed + rnd2 * TAU));
+
+  float len = baseLen + lenVar * rnd * flick + energy * lenVar * 0.8;
+  float localAngle = theta - (idx + 0.5) * sector;
+
+  // RGB 通道用略微不同宽度做色散描边（模拟玻璃折射的虹彩边）
+  float mR = smoothstep(width * 1.18, width * 0.1, abs(localAngle));
+  float mG = smoothstep(width * 1.00, width * 0.1, abs(localAngle));
+  float mB = smoothstep(width * 0.82, width * 0.1, abs(localAngle));
+
+  float fade = 1.0 - smoothstep(len * 0.55, len, r);
+
+  vec3 rayCol = vec3(mR, mG, mB) * fade * flick;
+  return color * rayCol;
+}
+
+void main() {
+  vec2 uv = vUv * 2.0 - 1.0; // -1..1，plane 已按屏幕宽高比缩放，无需再修正aspect
+
+  float r = length(uv);
+  float theta = atan(uv.y, uv.x) + uRotation;
+
+  // ── 万花筒折叠：N 重镜像对称 ──
+  float segAngle = TAU / uSegments;
+  float foldedTheta = mod(theta, segAngle);
+  foldedTheta = abs(foldedTheta - segAngle * 0.5);
+
+  vec3 col = vec3(0.0);
+  float energy = uBass * 0.7 + uKick * 1.0;
+
+  // ── 背景层 1：同心环，铺满全画面（不做暗角收缩）──
+  float ringFreq = 14.0 * uDensity;
+  float ringPhase = fract(r * ringFreq - uTime * 0.15);
+  float ring = smoothstep(0.06, 0.0, abs(ringPhase - 0.5) * 2.0 - 0.86);
+  col += uColor2 * ring * 0.16;
+
+  // ── 背景层 2：极坐标网格菱形符文点，带随机闪烁，铺满到边缘 ──
+  vec2 gridP = vec2(foldedTheta * 6.0, r * 9.0 * uDensity);
+  vec2 cell   = floor(gridP);
+  vec2 cellUv = fract(gridP) - 0.5;
+  float twinkle = 0.5 + 0.5 * sin(uTime * 2.0 + hash21(cell) * TAU);
+  float glyph   = diamondOutline(cellUv, 0.28, 0.06);
+  float sparkle = glyph * (0.35 + uTreble * 0.7) * twinkle;
+  col += mix(uColor1, uColor2, hash21(cell)) * sparkle * 0.4;
+
+  // ── 密集短毛刺层：大量细扇区，长度短，聚在中心形成"爆炸源" ──
+  col += rayLayer(theta, r, 140.0, 0.10, 0.35, 0.010, 3.5, uTime, energy, uColor2) * 0.85;
+
+  // ── 稀疏长针层：少量扇区，长度大，扎到画面边角，主视觉冲击 ──
+  // 中频驱动长针长度的额外抖动，让 mid 信号也有可见反应
+  vec3 longColA = hsv2rgb(vec3(fract(uHueBase), 0.55, 1.0));
+  col += rayLayer(theta, r, 26.0, 0.35 + uMid * 0.15, 1.55, 0.006, 1.8, uTime, energy, longColA) * 1.1;
+
+  // ── 第二组长针，色相偏移一点，制造双色交织感 ──
+  vec3 longColB = hsv2rgb(vec3(fract(uHueBase + 0.5 + uTreble * 0.1), 0.5, 1.0));
+  col += rayLayer(theta + segAngle * 0.5, r, 18.0, 0.30 + uMid * 0.12, 1.7, 0.005, 1.3, uTime * 1.1, energy, longColB) * 0.9;
+
+  // ── 中心水晶核心：小范围高密度花瓣，制造"碎裂玻璃"质感 ──
+  for (int i = 0; i < 3; i++) {
+    float fi = float(i);
+    float rotOff = fi * 0.4 + uRotation * (1.0 + fi * 0.2);
+    float ang = theta - rotOff;
+    float shapeF = pow(abs(cos(ang * (9.0 + fi * 3.0) * 0.5)), 2.2 + fi);
+    float coreLen = 0.22 + uBass * 0.18 + uKick * 0.3;
+    float shard = shapeF * smoothstep(coreLen, 0.0, r);
+    float hue = fract(uHueBase + fi * 0.13 + uTreble * 0.08 + uTime * 0.02);
+    vec3 shardCol = hsv2rgb(vec3(hue, 0.6, 1.0));
+    col += shardCol * shard * (0.6 + 0.2 * fi);
+  }
+
+  // 中心亮核（鼓点时爆闪）
+  float hotCore = smoothstep(0.10, 0.0, r);
+  col += vec3(1.0) * hotCore * (0.6 + uKick * 0.7);
+
+  // 极轻微暗角，只压画面最角落，不收缩成圆
+  float vignette = smoothstep(2.4, 1.15, r);
+  col *= mix(0.75, 1.0, vignette);
+
+  col *= uGlow;
+  col *= 1.0 + uBass * 0.25;
+
+  gl_FragColor = vec4(col, 1.0);
+}`;
+
+// =================================================================
+//  init
+// =================================================================
+export function initVizKaleido(): void {
+  disposeVizKaleido();
+
+  const theme = currentTheme();
+  // Theme 接口没有 line/glow 字段，改用 uCoolCore/uCoolEdge（主题最鲜艳的两色）
+  const c1 = new THREE.Color().copy(theme.uCoolCore);
+  const c2 = new THREE.Color().copy(theme.uCoolEdge);
+
+  mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime:      { value: 0 },
+      uGlow:      { value: VIZ_KALEIDO_PARAMS.glow },
+      uBass:      { value: 0 },
+      uMid:       { value: 0 },
+      uTreble:    { value: 0 },
+      uKick:      { value: 0 },
+      uSegments:  { value: VIZ_KALEIDO_PARAMS.segments },
+      uRotation:  { value: 0 },
+      uDensity:   { value: VIZ_KALEIDO_PARAMS.density },
+      uHueBase:   { value: VIZ_KALEIDO_PARAMS.hueBase },
+      uColor1:    { value: c1 },
+      uColor2:    { value: c2 },
+    },
+    vertexShader: vs,
+    fragmentShader: fs,
+    transparent: false,
+    depthWrite: true,
+    depthTest: false, // 全屏背景层，避免深度排序问题
+    side: THREE.DoubleSide,
+  });
+
+  planeMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
+  planeMesh.position.set(0, 0, -PLANE_DIST);
+  planeMesh.renderOrder = -1; // 作为背景最先渲染
+  camera.add(planeMesh);
+  // planeMesh 是 camera 的子节点，必须把 camera 加入 scene 图才能被渲染
+  scene.add(camera);
+
+  rotation = 0;
+  kick = 0;
+  prevBass = 0;
+}
+
+// =================================================================
+//  update（每帧调用）
+// =================================================================
+export function updateVizKaleido(
+  now: number,
+  dt: number,
+  data: { subBass: number; bass: number; mid: number; highMid: number; brilliance: number }
+): void {
+  if (!mat || !planeMesh) return;
+
+  const time = now * 0.001;
+  const dtSec = Math.min(0.05, dt / 1000);
+
+  const bass = data.subBass + data.bass;
+  const treble = data.brilliance + data.highMid * 0.5;
+
+  // ── 鼓点检测：驱动中心爆闪 ──
+  const bassDelta = bass - prevBass;
+  prevBass = bass;
+  if (bassDelta > 0.13) {
+    kick = Math.min(1.0, kick + bassDelta * 1.6);
+  }
+  kick *= 0.87;
+
+  // ── 旋转速度：基础速度 + mid 能量加成 ──
+  rotation += dtSec * VIZ_KALEIDO_PARAMS.speed * (0.25 + data.mid * 1.4);
+
+  // ── uniforms ──
+  mat.uniforms.uTime.value = time;
+  mat.uniforms.uBass.value = bass;
+  mat.uniforms.uMid.value = data.mid;
+  mat.uniforms.uTreble.value = treble;
+  mat.uniforms.uKick.value = kick;
+  mat.uniforms.uRotation.value = rotation;
+
+  // ── 全屏铺满：根据当前相机 fov/aspect 动态缩放 plane ──
+  if (camera instanceof THREE.PerspectiveCamera) {
+    const vFov = THREE.MathUtils.degToRad(camera.fov);
+    const heightAtDist = 2 * Math.tan(vFov / 2) * PLANE_DIST;
+    const widthAtDist = heightAtDist * camera.aspect;
+    planeMesh.scale.set(widthAtDist, heightAtDist, 1);
+  }
+
+  // 鼓点联动全局震动
+  if (kick > 0.3) {
+    dynamicsState.shake = Math.max(dynamicsState.shake, kick * 0.2);
+  }
+}
+
+// =================================================================
+//  工具函数
+// =================================================================
+export function setKaleidoParam(key: keyof KaleidoParams, value: number): void {
+  VIZ_KALEIDO_PARAMS[key] = value;
+  if (!mat) return;
+  if (key === 'glow') mat.uniforms.uGlow.value = value;
+  if (key === 'segments') mat.uniforms.uSegments.value = value;
+  if (key === 'density') mat.uniforms.uDensity.value = value;
+  if (key === 'hueBase') mat.uniforms.uHueBase.value = value;
+}
+
+export function applyThemeToVizKaleido(): void {
+  if (!mat) return;
+  const theme = currentTheme();
+  mat.uniforms.uColor1.value.copy(new THREE.Color().copy(theme.uCoolCore));
+  mat.uniforms.uColor2.value.copy(new THREE.Color().copy(theme.uCoolEdge));
+}
+
+export function disposeVizKaleido(): void {
+  if (planeMesh) {
+    camera.remove(planeMesh);
+    planeMesh.geometry.dispose();
+    (planeMesh.material as THREE.Material).dispose();
+    planeMesh = null;
+  }
+  // 把 camera 从 scene 移除（避免其他模式残留 planeMesh 占用显存）
+  scene.remove(camera);
+  mat = null;
+}

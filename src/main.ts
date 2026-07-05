@@ -44,6 +44,8 @@ import { initVizStage, updateVizStage, applyThemeToVizStage, disposeVizStage, se
 import { initVizUnderwater, updateVizUnderwater, applyThemeToVizUnderwater, disposeVizUnderwater, setUnderwaterParam, VIZ_UW_PARAMS } from './scene/vizUnderwater.js';
 import { initVizFlag, updateVizFlag, applyThemeToVizFlag, disposeVizFlag, setFlagParam, VIZ_FLAG_PARAMS } from './scene/vizFlag.js';
 import { initVizKaleidoscope, updateVizKaleidoscope, applyThemeToVizKaleidoscope, disposeVizKaleidoscope, setKalParam, VIZ_KAL_PARAMS } from './scene/vizKaleidoscope.js';
+import { initVizKaleido, updateVizKaleido, applyThemeToVizKaleido, disposeVizKaleido, setKaleidoParam, VIZ_KALEIDO_PARAMS } from './scene/vizKaleido.js';
+import { initVizKaleidoMotion, updateVizKaleidoMotion, applyThemeToVizKaleidoMotion, disposeVizKaleidoMotion, setKaleidoMotionParam, VIZ_KALEIDO_MOTION_PARAMS } from './scene/vizKaleidoMotion.js';
 import {
   audioState, onStatusChange, setSensitivity, startSystemAudio,
   startMic, stopMic, startDemo, stopDemo, sampleSpectrum, detectTransients,
@@ -77,6 +79,8 @@ initPostFX();
   else if (m === 'underwater' && saved.underwater) Object.assign(VIZ_UW_PARAMS, saved.underwater);
   else if (m === 'flag' && saved.flag) Object.assign(VIZ_FLAG_PARAMS, saved.flag);
   else if (m === 'kaleidoscope' && saved.kaleidoscope) Object.assign(VIZ_KAL_PARAMS, saved.kaleidoscope);
+  else if (m === 'kaleido' && saved.kaleido) Object.assign(VIZ_KALEIDO_PARAMS, saved.kaleido);
+  else if (m === 'kaleidoMotion' && saved.kaleidoMotion) Object.assign(VIZ_KALEIDO_MOTION_PARAMS, saved.kaleidoMotion);
 }
 const _initViz = getVizMode();
 if (_initViz === 'sphere') initVizSphere();
@@ -94,6 +98,8 @@ else if (_initViz === 'stage') initVizStage();
 else if (_initViz === 'underwater') initVizUnderwater();
 else if (_initViz === 'flag') initVizFlag();
 else if (_initViz === 'kaleidoscope') initVizKaleidoscope();
+else if (_initViz === 'kaleido') initVizKaleido();
+else if (_initViz === 'kaleidoMotion') initVizKaleidoMotion();
 
 /** 主题切换时同步应用到当前可视化模式 */
 function applyThemeToCurrentViz(): void {
@@ -113,6 +119,8 @@ function applyThemeToCurrentViz(): void {
   else if (m === 'underwater') applyThemeToVizUnderwater();
   else if (m === 'flag') applyThemeToVizFlag();
   else if (m === 'kaleidoscope') applyThemeToVizKaleidoscope();
+  else if (m === 'kaleido') applyThemeToVizKaleido();
+  else if (m === 'kaleidoMotion') applyThemeToVizKaleidoMotion();
   // pillars 模式由 applyThemeToTerrain 处理
   applyThemeToTerrain();
 }
@@ -314,6 +322,8 @@ function loop(): void {
   else if (_viz === 'underwater') updateVizUnderwater(now, dt, data);
   else if (_viz === 'flag') updateVizFlag(now, dt, data);
   else if (_viz === 'kaleidoscope') updateVizKaleidoscope(now, dt, data);
+  else if (_viz === 'kaleido') updateVizKaleido(now, dt, data);
+  else if (_viz === 'kaleidoMotion') updateVizKaleidoMotion(now, dt, data);
   else updateTerrain(now, dt, data);
   updateStars(dt);
   updateMeteors(dtk);
@@ -667,7 +677,7 @@ if (!desktop?.isWallpaperMode) {
       pillars: '柱状阵列', sphere: '呼吸球', ring: '频谱光环', particles: '粒子云',
       blackhole: '黑洞', saturn: '土星', smoke: '烟雾', tesseract: '四维空间',
       tron: '光轮隧道', fireworks: '烟花夜空', brick: '掌机赛车',
-      armillary: '浑天仪', stage: '舞台灯光秀', underwater: '海底场景', flag: '广场升旗', kaleidoscope: '万花筒',
+      armillary: '浑天仪', stage: '舞台灯光秀', underwater: '海底场景', flag: '广场升旗', kaleidoscope: '万花筒', kaleido: '新万花筒', kaleidoMotion: '运动万花筒',
     };
     if (valViz) valViz.textContent = vizLabel[m];
     // 切换专属调参面板的显隐
@@ -839,6 +849,22 @@ if (!desktop?.isWallpaperMode) {
   bindRange('tune-kal-complexity', 'val-kal-complexity', v => v.toFixed(2), v => { setKalParam('complexity', v); saveVizParam('kaleidoscope', 'complexity', v); });
   bindRange('tune-kal-glow', 'val-kal-glow', v => v.toFixed(2), v => { setKalParam('glow', v); saveVizParam('kaleidoscope', 'glow', v); });
 
+  // 新万花筒
+  bindRange('tune-kld-segments', 'val-kld-segments', v => v.toFixed(0), v => { setKaleidoParam('segments', v); saveVizParam('kaleido', 'segments', v); });
+  bindRange('tune-kld-speed', 'val-kld-speed', v => v.toFixed(2), v => { setKaleidoParam('speed', v); saveVizParam('kaleido', 'speed', v); });
+  bindRange('tune-kld-glow', 'val-kld-glow', v => v.toFixed(2), v => { setKaleidoParam('glow', v); saveVizParam('kaleido', 'glow', v); });
+  bindRange('tune-kld-density', 'val-kld-density', v => v.toFixed(2), v => { setKaleidoParam('density', v); saveVizParam('kaleido', 'density', v); });
+  bindRange('tune-kld-hue', 'val-kld-hue', v => v.toFixed(2), v => { setKaleidoParam('hueBase', v); saveVizParam('kaleido', 'hueBase', v); });
+
+  // 运动万花筒（在 vizKaleido 基础上多两个参数：背景图案 + 螺旋缠绕）
+  bindRange('tune-kldm-segments', 'val-kldm-segments', v => v.toFixed(0), v => { setKaleidoMotionParam('segments', v); saveVizParam('kaleidoMotion', 'segments', v); });
+  bindRange('tune-kldm-speed', 'val-kldm-speed', v => v.toFixed(2), v => { setKaleidoMotionParam('speed', v); saveVizParam('kaleidoMotion', 'speed', v); });
+  bindRange('tune-kldm-glow', 'val-kldm-glow', v => v.toFixed(2), v => { setKaleidoMotionParam('glow', v); saveVizParam('kaleidoMotion', 'glow', v); });
+  bindRange('tune-kldm-density', 'val-kldm-density', v => v.toFixed(2), v => { setKaleidoMotionParam('density', v); saveVizParam('kaleidoMotion', 'density', v); });
+  bindRange('tune-kldm-hue', 'val-kldm-hue', v => v.toFixed(2), v => { setKaleidoMotionParam('hueBase', v); saveVizParam('kaleidoMotion', 'hueBase', v); });
+  bindRange('tune-kldm-pattern', 'val-kldm-pattern', v => v.toFixed(0), v => { setKaleidoMotionParam('patternMode', v); saveVizParam('kaleidoMotion', 'patternMode', v); });
+  bindRange('tune-kldm-twist', 'val-kldm-twist', v => v.toFixed(1), v => { setKaleidoMotionParam('spiralTwist', v); saveVizParam('kaleidoMotion', 'spiralTwist', v); });
+
   // 从 localStorage 恢复参数并应用到当前模式 + 更新 UI 滑块
   {
     const saved = loadVizParams();
@@ -891,6 +917,18 @@ if (!desktop?.isWallpaperMode) {
       { mode: 'kaleidoscope', key: 'rotationSpeed', sliderId: 'tune-kal-speed', valId: 'val-kal-speed', setter: (k, v) => setKalParam(k as any, v), fmt: v => v.toFixed(2) },
       { mode: 'kaleidoscope', key: 'complexity', sliderId: 'tune-kal-complexity', valId: 'val-kal-complexity', setter: (k, v) => setKalParam(k as any, v), fmt: v => v.toFixed(2) },
       { mode: 'kaleidoscope', key: 'glow', sliderId: 'tune-kal-glow', valId: 'val-kal-glow', setter: (k, v) => setKalParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'kaleido', key: 'segments', sliderId: 'tune-kld-segments', valId: 'val-kld-segments', setter: (k, v) => setKaleidoParam(k as any, v), fmt: v => v.toFixed(0) },
+      { mode: 'kaleido', key: 'speed', sliderId: 'tune-kld-speed', valId: 'val-kld-speed', setter: (k, v) => setKaleidoParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'kaleido', key: 'glow', sliderId: 'tune-kld-glow', valId: 'val-kld-glow', setter: (k, v) => setKaleidoParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'kaleido', key: 'density', sliderId: 'tune-kld-density', valId: 'val-kld-density', setter: (k, v) => setKaleidoParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'kaleido', key: 'hueBase', sliderId: 'tune-kld-hue', valId: 'val-kld-hue', setter: (k, v) => setKaleidoParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'kaleidoMotion', key: 'segments', sliderId: 'tune-kldm-segments', valId: 'val-kldm-segments', setter: (k, v) => setKaleidoMotionParam(k as any, v), fmt: v => v.toFixed(0) },
+      { mode: 'kaleidoMotion', key: 'speed', sliderId: 'tune-kldm-speed', valId: 'val-kldm-speed', setter: (k, v) => setKaleidoMotionParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'kaleidoMotion', key: 'glow', sliderId: 'tune-kldm-glow', valId: 'val-kldm-glow', setter: (k, v) => setKaleidoMotionParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'kaleidoMotion', key: 'density', sliderId: 'tune-kldm-density', valId: 'val-kldm-density', setter: (k, v) => setKaleidoMotionParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'kaleidoMotion', key: 'hueBase', sliderId: 'tune-kldm-hue', valId: 'val-kldm-hue', setter: (k, v) => setKaleidoMotionParam(k as any, v), fmt: v => v.toFixed(2) },
+      { mode: 'kaleidoMotion', key: 'patternMode', sliderId: 'tune-kldm-pattern', valId: 'val-kldm-pattern', setter: (k, v) => setKaleidoMotionParam(k as any, v), fmt: v => v.toFixed(0) },
+      { mode: 'kaleidoMotion', key: 'spiralTwist', sliderId: 'tune-kldm-twist', valId: 'val-kldm-twist', setter: (k, v) => setKaleidoMotionParam(k as any, v), fmt: v => v.toFixed(1) },
     ];
     for (const item of applyAndSync) {
       if (item.mode !== mode) continue;

@@ -1,12 +1,15 @@
 /**
- * vizKaleidoscope.ts — 万花筒可视化模式
+ * vizKaleidoscope.ts — 万花筒可视化模式（璀璨折射版）
  *
  * 全屏 Shader 实现音频驱动万花筒：
- * - 径向对称折叠（4~16 段）+ 镜像
- * - 多层图案叠加：旋转星形 + 同心圆环 + 放射线 + 曼陀罗装饰点
- * - 低频 → 整体缩放脉冲
- * - 中频 → 对称数变化 + 旋转速度
- * - 高频 → 颜色饱和度 + 细节复杂度
+ * - 双层径向对称折叠（不同对称数 → 复杂折射流动）
+ * - 从里到外的彩虹光谱折射（HSV 连续色谱）
+ * - 中心耀眼核心 + 暖白光晕 → 外缘彩虹光环
+ * - 放射光束 / 棱镜细丝 / 同心璀璨环 / 玻璃碎片 / 闪烁星屑
+ * - HDR 色调映射保留高光璀璨感
+ * - 低频 → 核心爆发 + 整体脉冲
+ * - 中频 → 同心环密度
+ * - 高频 → 棱镜细丝强度 + 星屑密度
  */
 import * as THREE from 'three';
 import { scene, camera, camState } from './sceneSetup.js';
@@ -68,6 +71,7 @@ uniform vec3 uColor3;
 varying vec2 vUv;
 
 #define PI 3.14159265359
+#define TAU 6.28318530718
 
 // 极坐标
 vec2 toPolar(vec2 p) {
@@ -76,128 +80,148 @@ vec2 toPolar(vec2 p) {
   return vec2(r, a);
 }
 
-// 万花筒折叠：将 UV 折叠到单个扇区并镜像
+// 万花筒折叠
 vec2 kaleidoscopeFold(vec2 uv, float segments) {
-  float angle = 2.0 * PI / segments;
+  float angle = TAU / segments;
   vec2 polar = toPolar(uv);
   float a = mod(polar.y, angle);
   if (a > angle * 0.5) a = angle - a;
   return vec2(polar.x, a);
 }
 
-// 旋转星形图案
-float starPattern(vec2 p, float points, float inner, float outer) {
-  vec2 polar = toPolar(p);
-  float halfAngle = PI / points;
-  float a = mod(polar.y, halfAngle * 2.0);
-  float edge = mix(inner, outer, smoothstep(0.0, halfAngle, abs(a - halfAngle)));
-  return smoothstep(edge - 0.04, edge + 0.04, polar.x);
+// HSV → RGB
+vec3 hsv2rgb(vec3 c) {
+  vec4 K = vec4(1.0, 2.0/3.0, 1.0/3.0, 3.0);
+  vec3 p = abs(fract(c.xxx + K.xyz) * 6.0 - K.www);
+  return c.z * mix(K.xxx, clamp(p - K.xxx, 0.0, 1.0), c.y);
 }
 
-// 同心圆环
-float ringPattern(vec2 p, float spacing) {
-  float r = length(p);
-  float rings = mod(r * spacing, 1.0);
-  return smoothstep(0.02, 0.0, abs(rings - 0.5));
+// 虹彩光谱：基于角度+半径生成连续彩虹
+vec3 spectrum(float t) {
+  return hsv2rgb(vec3(fract(t), 0.85, 1.0));
 }
 
-// 放射线
-float radialLines(vec2 p, float count) {
-  vec2 polar = toPolar(p);
-  float lines = mod(polar.y * count / (2.0 * PI), 1.0);
-  return smoothstep(0.025, 0.0, abs(lines - 0.5));
+// hash 噪声
+float hash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
 }
 
-// 曼陀罗装饰点（展开循环避免动态 bound）
-float mandalaDots(vec2 p, float count, float radius) {
-  float angle = 2.0 * PI / count;
-  float dots = 0.0;
-  for (int i = 0; i < 12; i++) {
-    float fi = float(i);
-    float a = fi * angle;
-    vec2 center = vec2(cos(a), sin(a)) * radius;
-    float d = distance(p, center);
-    dots += smoothstep(0.07, 0.0, d) * step(fi, count - 0.5);
-  }
-  return dots;
-}
-
-// 分形噪声近似
-float fractalNoise(vec2 p) {
-  float n = 0.0;
-  float amp = 1.0;
-  float freq = 1.0;
-  n += amp * sin(p.x * freq + p.y * freq * 0.7) * cos(p.y * freq - p.x * freq * 0.3);
-  amp *= 0.5; freq *= 2.0;
-  n += amp * sin(p.x * freq + p.y * freq * 0.7) * cos(p.y * freq - p.x * freq * 0.3);
-  amp *= 0.5; freq *= 2.0;
-  n += amp * sin(p.x * freq + p.y * freq * 0.7) * cos(p.y * freq - p.x * freq * 0.3);
-  return n * 0.5 + 0.5;
+// 闪烁星点
+float sparkles(vec2 p, float density) {
+  vec2 cell = floor(p * 80.0);
+  float h = hash21(cell);
+  float pulse = 0.5 + 0.5 * sin(uTime * 4.0 + h * TAU * 4.0);
+  float tw = step(1.0 - density * 0.15, h) * pulse;
+  vec2 f = fract(p * 80.0) - 0.5;
+  float d = length(f);
+  return tw * smoothstep(0.15, 0.0, d) * 2.0;
 }
 
 void main() {
-  // 中心归一化 UV
   vec2 uv = (vUv - 0.5) * 2.0;
-  
-  // 时间驱动的旋转
-  float rotAngle = uTime * uRotationSpeed;
-  float ca = cos(rotAngle);
-  float sa = sin(rotAngle);
-  uv = mat2(ca, -sa, sa, ca) * uv;
-  
+  float r0 = length(uv);
+
+  // 双向旋转（内外反向）产生折射流动感
+  float rot1 = uTime * uRotationSpeed;
+  float rot2 = -uTime * uRotationSpeed * 0.6;
+  float ca1 = cos(rot1), sa1 = sin(rot1);
+  float ca2 = cos(rot2), sa2 = sin(rot2);
+  vec2 uv1 = mat2(ca1, -sa1, sa1, ca1) * uv;
+  vec2 uv2 = mat2(ca2, -sa2, sa2, ca2) * uv;
+
   // 低频脉冲缩放
-  float scale = 1.0 + uBass * 0.3;
-  uv /= scale;
-  
-  // 万花筒折叠
-  vec2 folded = kaleidoscopeFold(uv, uSymmetry);
-  vec2 p = folded;
-  
-  // 多层图案叠加
-  float pattern = 0.0;
-  
-  // 层1：旋转星形（受中频驱动）
-  float starPts = floor(uSymmetry * 0.5 + uMid * 2.0);
-  starPts = max(3.0, min(12.0, starPts));
-  float star = starPattern(p, starPts, 0.2 + uBass * 0.1, 0.8 + uMid * 0.3);
-  pattern += star * 0.6;
-  
-  // 层2：同心圆环（受高频驱动复杂度）
-  float ringSpacing = 3.0 + uMid * 2.0;
-  float rings = ringPattern(p, ringSpacing);
-  pattern += rings * 0.4;
-  
-  // 层3：放射线
-  float lines = radialLines(p, uSymmetry * 2.0);
-  pattern += lines * 0.3;
-  
-  // 层4：曼陀罗装饰点
-  float dotRadius = 0.4 + uBass * 0.2;
-  float dots = mandalaDots(p, uSymmetry, dotRadius);
-  pattern += dots * 0.5;
-  
-  // 层5：背景分形纹理
-  float noise = fractalNoise(p * (2.0 + uComplexity)) * uTreble * 0.3;
-  pattern += noise;
-  
-  // 颜色混合：三层渐变
-  vec3 color = mix(uColor1, uColor2, pattern * 0.5 + uBass * 0.3);
-  color = mix(color, uColor3, uTreble * 0.4 + pattern * 0.2);
-  
-  // 发光效果
-  float brightness = 1.0 + uGlow * 0.5 + uBass * 0.8;
-  color *= brightness;
-  
-  // 中心高光
-  float centerDist = length(uv);
-  float centerGlow = exp(-centerDist * 3.0) * (1.0 + uBass * 0.5);
-  color += vec3(1.0, 0.95, 0.8) * centerGlow * 0.8;
-  
-  // 边缘暗角
-  float vignette = 1.0 - smoothstep(0.6, 1.2, length(vUv - 0.5) * 2.0);
-  color *= vignette;
-  
-  gl_FragColor = vec4(color, 1.0);
+  float pulse = 1.0 + uBass * 0.35;
+  uv1 /= pulse;
+  uv2 /= pulse;
+
+  // 两层万花筒折叠（不同对称数 → 更复杂折射）
+  vec2 p1 = kaleidoscopeFold(uv1, uSymmetry);
+  vec2 p2 = kaleidoscopeFold(uv2, max(4.0, uSymmetry * 0.5));
+
+  float r1 = p1.x;
+  float a1 = p1.y;
+  float r2 = p2.x;
+  float a2 = p2.y;
+
+  // ====== 璀璨折射颜色层 ======
+  // 核心：从内到外的彩虹色环 + 角度色谱折射
+  vec3 col = vec3(0.0);
+
+  // 层1：彩虹折射环（沿半径渐变 + 角度偏移）
+  float hue1 = r1 * 0.6 - uTime * 0.05 + a1 / TAU * 0.5;
+  vec3 rainbow1 = spectrum(hue1);
+
+  // 层2：反向流动彩虹
+  float hue2 = r2 * 0.45 + uTime * 0.08 + a2 / TAU * 0.6;
+  vec3 rainbow2 = spectrum(hue2 + 0.33);
+
+  // 层3：高频棱镜细丝（细密折射线）
+  float prismLines = sin(r1 * (30.0 + uComplexity * 10.0) + a1 * uSymmetry + uTime * 2.0);
+  prismLines = pow(max(0.0, prismLines), 6.0);
+  vec3 prism = spectrum(hue1 + 0.5) * prismLines * (1.5 + uTreble * 2.0);
+
+  // 层4：放射光束（从中心射出）
+  float beamCount = uSymmetry * 2.0;
+  float beams = pow(max(0.0, sin(a1 * beamCount)), 12.0);
+  float beamFalloff = exp(-r1 * 1.5);
+  vec3 beamColor = spectrum(hue1 + 0.15) * beams * beamFalloff * 2.5;
+
+  // 层5：同心璀璨环（亮带）
+  float ringPos = r1 * (6.0 + uMid * 3.0);
+  float rings = smoothstep(0.04, 0.0, abs(fract(ringPos + uTime * 0.3) - 0.5));
+  vec3 ringColor = spectrum(hue1 + 0.4) * rings * 1.8;
+
+  // 层6：分形玻璃碎片
+  float facets = sin(r1 * 12.0 + a1 * 8.0) * cos(r2 * 10.0 - a2 * 6.0 + uTime);
+  facets = abs(facets);
+  facets = pow(facets, 3.0);
+  vec3 facetColor = spectrum(hue1 + facets * 0.3) * facets * 1.2;
+
+  // 主题色调融入
+  vec3 themeMix = mix(uColor1, uColor2, r1);
+  themeMix = mix(themeMix, uColor3, a1 / (PI / uSymmetry));
+
+  // ====== 合成 ======
+  col += rainbow1 * 0.35;
+  col += rainbow2 * 0.25;
+  col += prism;
+  col += beamColor;
+  col += ringColor;
+  col += facetColor;
+  col = mix(col, col * themeMix + themeMix * 0.3, 0.35);
+
+  // ====== 中心耀眼核心 ======
+  float core = exp(-r0 * 4.5) * (3.0 + uBass * 4.0);
+  vec3 coreColor = mix(vec3(1.0, 0.95, 0.85), spectrum(uTime * 0.1), 0.4);
+  col += coreColor * core;
+
+  // 内层光晕（暖白 → 彩虹过渡）
+  float innerGlow = exp(-r0 * 1.8) * (1.0 + uBass * 1.5);
+  col += spectrum(r0 * 0.8 + uTime * 0.05) * innerGlow * 0.8;
+
+  // ====== 闪烁星屑（璀璨颗粒）======
+  float sparkDensity = 1.0 + uTreble * 3.0 + uComplexity;
+  col += spectrum(hash21(floor(uv * 50.0)) + uTime * 0.1) * sparkles(uv, sparkDensity) * 1.5;
+
+  // ====== 外缘彩虹环（折射出的彩色光晕）======
+  float outerRing = smoothstep(0.85, 0.95, r0) - smoothstep(0.97, 1.05, r0);
+  col += spectrum(r0 * 1.5 + uTime * 0.2) * outerRing * 2.5;
+
+  // ====== 整体增亮 ======
+  col *= uGlow;
+  col *= 1.0 + uBass * 0.6;
+
+  // HDR 色调映射（保留高光璀璨感）
+  col = col / (1.0 + col * 0.4);
+  col = pow(col, vec3(0.85));
+
+  // 边缘柔和暗角
+  float vignette = 1.0 - smoothstep(0.7, 1.25, r0);
+  col *= mix(0.85, 1.0, vignette);
+
+  gl_FragColor = vec4(col, 1.0);
 }
 `;
 
