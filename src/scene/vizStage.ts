@@ -386,9 +386,10 @@ export function updateVizStage(now: number, _dt: number, data: {
 }
 
 export function setStageParam(key: keyof StageParams, value: number): void {
+  const prev = VIZ_STAGE_PARAMS[key];
   VIZ_STAGE_PARAMS[key] = value;
-  if (key === 'beams') {
-    // 改变灯数量需重建场景
+  // 只有灯数量真正变化才需要重建场景；否则启动恢复参数时会反复 reload 形成死循环
+  if (key === 'beams' && prev !== value) {
     setTimeout(() => location.reload(), 100);
   }
   // glow / speed / strobe 在 update 里实时读取

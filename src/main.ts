@@ -241,15 +241,21 @@ onStatusChange((source) => {
   }
 });
 
-/* ---------- 8. 启动时尝试自动连接系统音频 ---------- */
+/* ---------- 8. 移除加载遮罩 + 启动时尝试自动连接系统音频 ---------- */
+/** 关闭加载遮罩。不依赖音频采集结果，避免采集无响应时永久卡在加载页 */
+function hideLoading(): void {
+  if (!loading) return;
+  (loading as HTMLElement).style.opacity = '0';
+  setTimeout(() => loading.remove(), 500);
+}
+// 场景初始化完成即可进入，不等系统音频
+requestAnimationFrame(hideLoading);
+setTimeout(hideLoading, 1200);
+
 (async () => {
   await new Promise((r) => setTimeout(r, 500));
   const ok = await startSystemAudio();
   if (ok) setActiveButton('system');
-  if (loading) {
-    (loading as HTMLElement).style.opacity = '0';
-    setTimeout(() => (loading as HTMLElement).remove(), 500);
-  }
 })();
 
 /* ---------- 9. 主渲染循环 ---------- */

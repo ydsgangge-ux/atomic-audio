@@ -132,10 +132,22 @@ export async function startSystemAudio(): Promise<boolean> {
 
     // getDisplayMedia + 主进程 loopback handler（官方推荐写法）
     try {
-      const stream = await navigator.mediaDevices.getDisplayMedia({
+      // 加超时保护：桌面捕获偶发无响应（如 DXGI 初始化失败）时 Promise 会一直挂起
+      let timedOut = false;
+      const gdm = navigator.mediaDevices.getDisplayMedia({
         video: true,
         audio: true,
       });
+      // 超时后才返回的流要及时释放，避免泄漏
+      gdm.then((s) => { if (timedOut) s.getTracks().forEach((t) => t.stop()); }).catch(() => {});
+      const stream = await Promise.race([
+        gdm,
+        new Promise<null>((resolve) => setTimeout(() => { timedOut = true; resolve(null); }, 4000)),
+      ]);
+      if (!stream) {
+        console.warn('[audio] getDisplayMedia timeout, skip system audio');
+        return false;
+      }
       // 立即停掉并移除视频轨道（我们只要音频）
       stream.getVideoTracks().forEach((t) => { t.stop(); stream.removeTrack(t); });
       const audioTracks = stream.getAudioTracks();
