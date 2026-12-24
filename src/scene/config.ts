@@ -11,6 +11,8 @@
  *   ultra    — 原生   / 360 网格 / bloom 精致(阈值高、半径紧) + 色差 / 像素比 1.5（压榨显卡）
  *   insane   — 5K渲染 / 600 网格 / bloom 精致 + 色差 + 暗角 / 像素比 2.5（压榨极限）
  * 注意：发烧档不靠堆 bloom 强度（会发白糊掉），而是提高阈值+收紧半径，只让真正高光元素发光，保留质感与细节
+ * 后处理新增三组字段：msaa（走 composer 后必须靠它抗锯齿）、bloomStreak（变形宽银幕横向光条）、
+ * gradeContrast / gradeSaturation / gradeLift（显示空间调色，恢复色彩与黑位层次）
  */
 
 export type QualityLevel = 'low' | 'medium' | 'high' | 'ultra' | 'insane';
@@ -42,6 +44,16 @@ export interface QualityPreset {
   ssao: boolean;
   /** 暗角强度（0=关，1=最暗） */
   vignette: number;
+  /** 后处理 MSAA 采样数（0=关；走 composer 后必须靠它抗锯齿，4/8 为采样数） */
+  msaa: number;
+  /** 变形宽银幕横向光条强度（0=关，越大高光越有横向拉伸光晕） */
+  bloomStreak: number;
+  /** 调色：对比度（1=不变） */
+  gradeContrast: number;
+  /** 调色：饱和度（1=不变） */
+  gradeSaturation: number;
+  /** 调色：暗部提亮（0=死黑，0.02~0.03 为电影感黑位） */
+  gradeLift: number;
 }
 
 export const QUALITY_PRESETS: Record<QualityLevel, QualityPreset> = {
@@ -59,6 +71,11 @@ export const QUALITY_PRESETS: Record<QualityLevel, QualityPreset> = {
     fftSize: 1024,
     ssao: false,
     vignette: 0.3,
+    msaa: 0,
+    bloomStreak: 0,
+    gradeContrast: 1.0,
+    gradeSaturation: 1.0,
+    gradeLift: 0.0,
   },
   medium: {
     pixelRatio: 1.0,
@@ -74,6 +91,11 @@ export const QUALITY_PRESETS: Record<QualityLevel, QualityPreset> = {
     fftSize: 2048,
     ssao: false,
     vignette: 0.35,
+    msaa: 4,
+    bloomStreak: 0.25,
+    gradeContrast: 1.06,
+    gradeSaturation: 1.08,
+    gradeLift: 0.018,
   },
   high: {
     pixelRatio: 1.0,
@@ -89,6 +111,11 @@ export const QUALITY_PRESETS: Record<QualityLevel, QualityPreset> = {
     fftSize: 2048,
     ssao: false,
     vignette: 0.4,
+    msaa: 4,
+    bloomStreak: 0.35,
+    gradeContrast: 1.1,
+    gradeSaturation: 1.14,
+    gradeLift: 0.018,
   },
   ultra: {
     pixelRatio: 1.5,
@@ -104,6 +131,11 @@ export const QUALITY_PRESETS: Record<QualityLevel, QualityPreset> = {
     fftSize: 4096,
     ssao: false,
     vignette: 0.45,
+    msaa: 8,
+    bloomStreak: 0.45,
+    gradeContrast: 1.13,
+    gradeSaturation: 1.18,
+    gradeLift: 0.016,
   },
   insane: {
     pixelRatio: 2.5,
@@ -119,6 +151,11 @@ export const QUALITY_PRESETS: Record<QualityLevel, QualityPreset> = {
     fftSize: 8192,
     ssao: false,
     vignette: 0.5,
+    msaa: 4,
+    bloomStreak: 0.5,
+    gradeContrast: 1.15,
+    gradeSaturation: 1.2,
+    gradeLift: 0.015,
   },
 };
 
@@ -177,10 +214,13 @@ export const ROWS = 100;
  *   sphere     — 呼吸球（高频细分球体，顶点随音频起伏）
  *   ring       — 频谱光环（多层同心圆环，每层一个频段）
  *   particles  — 粒子云（GPU 粒子，音频驱动运动）
+ *   bars       — 经典频谱柱（Winamp 风格：镜像柱 + 峰值帽）
+ *   radial     — 圆形频谱（太阳辐条 + 中心圆环底座）
+ *   lissajous  — 李萨如曲线（经典示波器 XY 图形）
  */
-export type VizMode = 'pillars' | 'sphere' | 'ring' | 'particles' | 'blackhole' | 'saturn' | 'smoke' | 'tesseract' | 'tron' | 'fireworks' | 'brick' | 'armillary' | 'stage' | 'underwater' | 'flag' | 'kaleidoscope' | 'kaleido' | 'kaleidoMotion';
+export type VizMode = 'pillars' | 'sphere' | 'ring' | 'particles' | 'blackhole' | 'saturn' | 'smoke' | 'tesseract' | 'tron' | 'fireworks' | 'brick' | 'armillary' | 'stage' | 'underwater' | 'flag' | 'kaleidoscope' | 'bars' | 'radial' | 'lissajous';
 const VIZ_KEY = 'atomic-audio-viz';
-const VALID_VIZ: VizMode[] = ['pillars', 'sphere', 'ring', 'particles', 'blackhole', 'saturn', 'smoke', 'tesseract', 'tron', 'fireworks', 'brick', 'armillary', 'stage', 'underwater', 'flag', 'kaleidoscope', 'kaleido', 'kaleidoMotion'];
+const VALID_VIZ: VizMode[] = ['pillars', 'sphere', 'ring', 'particles', 'blackhole', 'saturn', 'smoke', 'tesseract', 'tron', 'fireworks', 'brick', 'armillary', 'stage', 'underwater', 'flag', 'kaleidoscope', 'bars', 'radial', 'lissajous'];
 function loadViz(): VizMode {
   try {
     const saved = localStorage.getItem(VIZ_KEY) as VizMode | null;

@@ -138,6 +138,17 @@ let emitters: { x: number; z: number }[] = [];
 let bigEmitCooldown = 0;
 let prevBass = 0;
 
+/* ---------- 水下氛围：焦散光斑 / 光柱 / 悬浮微粒 ---------- */
+let causticMat: THREE.ShaderMaterial | null = null;
+let rayMat: THREE.ShaderMaterial | null = null;
+let rayGroup: THREE.Group | null = null;
+let snowMat: THREE.ShaderMaterial | null = null;
+let snowGeo: THREE.BufferGeometry | null = null;
+let snowPoints: THREE.Points | null = null;
+const MAX_SNOW = 900;
+const snowPos = new Float32Array(MAX_SNOW * 3);
+const snowSeed = new Float32Array(MAX_SNOW);
+
 function spawnBubble(x: number, z: number, big: boolean, intensity: number): void {
   const i = nextBubble;
   nextBubble = (nextBubble + 1) % MAX_BUBBLES;
@@ -230,8 +241,92 @@ function buildFishGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
-export function initVizUnderwater(): void {
-  disposeVizUnderwater();
+/* ---------- 焦散光斑：两层正弦叠加取锐利亮纹，模拟水面折射的光网 ---------- */
+const causticVS = /* glsl */ `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`;
+const causticFS = /* glsl */ `
+uniform float uTime;
+uniform vec3 uColor;
+uniform float uIntensity;
+varying vec2 vUv;
+
+float causticLayer(vec2 p, float t) {
+  vec2 q = p;
+  float acc = 0.0;
+  for (int i = 0; i < 3; i++) {
+    q = q * 1.75 + vec2(sin(t * (0.6 + float(i) * 0.13)), cos(t * (0.5 + float(i) * 0.11)));
+    float v = sin(q.x * 2.1 + t) + sin(q.y * 2.4 - t * 0.9) + sin((q.x + q.y) * 1.6 + t * 0.7);
+    acc += 1.0 - smoothstep(0.0, 0.22, abs(v));   // 取靠近 0 的位置 → 细亮线
+  }
+  return acc / 3.0;
+}
+
+void main() {
+  vec2 p = (vUv - 0.5) * 2.0;
+  float mask = smoothstep(1.0, 0.30, length(p));  // 中心亮、边缘淡出
+  float c = pow(causticLayer(p * 4.2, uTime), 2.6);
+  gl_FragColor = vec4(uColor * c * mask * uIntensity, 1.0);
+}
+`;
+
+/* ---------- 光柱：从水面斜射下来的体积光 ---------- */
+const shaftVS = /* glsl */ `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`;
+const shaftFS = /* glsl */ `
+uniform float uTime;
+uniform vec3 uColor;
+uniform float uOpacity;
+varying vec2 vUv;
+void main() {
+  float edge = smoothstep(0.0, 0.46, vUv.x) * smoothstep(1.0, 0.54, vUv.x); // 横向柔边
+  // 顶部最亮、向下衰减，且两端都柔化，避免出现"硬边灰板"
+  float vert = smoothstep(0.04, 0.82, vUv.y) * (1.0 - smoothstep(0.90, 1.0, vUv.y));
+  float bands = 0.75 + 0.25 * sin(vUv.y * 16.0 - uTime * 1.6 + vUv.x * 3.0); // 水面波纹的流动条带
+  float a = edge * vert * bands * uOpacity;
+  gl_FragColor = vec4(uColor * a, a);
+}
+`;
+
+/* ---------- 海雪微粒：缓慢下沉的悬浮颗粒 ---------- */
+const snowVS = /* glsl */ `
+attribute float aSeed;
+uniform float uTime;
+uniform float uPixelRatio;
+uniform float uSize;
+varying float vFade;
+void main() {
+  vec3 p = position;
+  p.y = mod(p.y - uTime * (0.10 + aSeed * 0.10) + 9.0, 18.0) - 9.0;
+  p.x += sin(uTime * 0.35 + aSeed * 6.28) * 0.6;
+  p.z += cos(uTime * 0.28 + aSeed * 3.14) * 0.6;
+  vec4 mv = modelViewMatrix * vec4(p, 1.0);
+  gl_Position = projectionMatrix * mv;
+  gl_PointSize = uSize * (0.4 + aSeed * 0.8) * uPixelRatio * (12.0 / -mv.z);
+  vFade = (0.25 + aSeed * 0.5)
+        * smoothstep(-9.0, -6.0, p.y)
+        * (1.0 - smoothstep(6.0, 9.0, p.y));
+}
+`;
+const snowFS = /* glsl */ `
+uniform vec3 uColor;
+varying float vFade;
+void main() {
+  float m = smoothstep(0.5, 0.0, length(gl_PointCoord - 0.5));
+  gl_FragColor = vec4(uColor * m * vFade, m * vFade);
+}
+`;
+
+export function initVizUnderwater(): void {  disposeVizUnderwater();
   group = new THREE.Group();
   const theme = currentTheme();
   const qa = currentVizQualityAdapt();
@@ -302,6 +397,84 @@ export function initVizUnderwater(): void {
     group.add(rock);
   }
 
+  // 3.5 焦散光斑（海床上流动的光网）
+  causticMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uColor: { value: new THREE.Color(0.35, 0.8, 1.0) },
+      uIntensity: { value: 0.45 },
+    },
+    vertexShader: causticVS,
+    fragmentShader: causticFS,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const causticPlane = new THREE.Mesh(new THREE.CircleGeometry(22, 64), causticMat);
+  causticPlane.rotation.x = -Math.PI / 2;
+  causticPlane.position.y = -8.02;
+  causticPlane.renderOrder = 1;
+  group.add(causticPlane);
+
+  // 3.6 光柱（每根用交叉双面片，从任意角度看都有体积感）
+  rayMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uColor: { value: new THREE.Color(0.25, 0.62, 0.95) },
+      uOpacity: { value: 0.09 },
+    },
+    vertexShader: shaftVS,
+    fragmentShader: shaftFS,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+  rayGroup = new THREE.Group();
+  const shaftCount = 7;
+  for (let i = 0; i < shaftCount; i++) {
+    const ang = (i / shaftCount) * Math.PI * 2 + 0.4;
+    const r = 5 + (i % 3) * 3.2;
+    const h = 13 + (i % 2) * 3;
+    const w = 2.2 + (i % 3) * 0.9;
+    for (let k = 0; k < 2; k++) {
+      const shaft = new THREE.Mesh(new THREE.PlaneGeometry(w, h), rayMat);
+      shaft.position.set(Math.cos(ang) * r, 8 - h / 2, Math.sin(ang) * r);
+      shaft.rotation.y = ang + Math.PI / 2 + k * Math.PI / 2;
+      shaft.rotation.z = 0.12;
+      rayGroup.add(shaft);
+    }
+  }
+  group.add(rayGroup);
+
+  // 3.7 海雪微粒
+  for (let i = 0; i < MAX_SNOW; i++) {
+    snowPos[i * 3] = (Math.random() - 0.5) * 36;
+    snowPos[i * 3 + 1] = (Math.random() - 0.5) * 18;
+    snowPos[i * 3 + 2] = (Math.random() - 0.5) * 36;
+    snowSeed[i] = Math.random();
+  }
+  snowGeo = new THREE.BufferGeometry();
+  snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPos, 3));
+  snowGeo.setAttribute('aSeed', new THREE.BufferAttribute(snowSeed, 1));
+  snowMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uPixelRatio: { value: Math.min(window.devicePixelRatio, 2) },
+      uSize: { value: 2.6 },
+      uColor: { value: new THREE.Color(0.55, 0.9, 1.0) },
+    },
+    vertexShader: snowVS,
+    fragmentShader: snowFS,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  snowPoints = new THREE.Points(snowGeo, snowMat);
+  snowPoints.frustumCulled = false;
+  snowGeo.setDrawRange(0, Math.floor(MAX_SNOW * qa.particlesMul));
+  group.add(snowPoints);
+
   // 4. 气泡粒子
   bubbleGeo = new THREE.BufferGeometry();
   bubbleGeo.setAttribute('position', new THREE.BufferAttribute(bPos, 3));
@@ -364,6 +537,18 @@ export function updateVizUnderwater(
   if (fishMat) {
     fishMat.uniforms.uTime.value = t * VIZ_UW_PARAMS.speed;
   }
+
+  // 水下氛围：光柱随音乐变亮并缓慢摆动，焦散随音乐增强，微粒缓慢下沉
+  if (rayMat) {
+    rayMat.uniforms.uTime.value = t;
+    rayMat.uniforms.uOpacity.value = 0.06 + bass * 0.16 + treble * 0.05;
+  }
+  if (rayGroup) rayGroup.rotation.y = t * 0.02;
+  if (causticMat) {
+    causticMat.uniforms.uTime.value = t * 0.55;
+    causticMat.uniforms.uIntensity.value = 0.25 + bass * 0.55 + treble * 0.30;
+  }
+  if (snowMat) snowMat.uniforms.uTime.value = t;
 
   // 低音鼓点 → 大气泡（节流，一个一个冒），低音越强冒得越多
   const isKick = bass - prevBass > 0.08 && bass > 0.25;
@@ -470,6 +655,15 @@ export function applyThemeToVizUnderwater(): void {
     fishMat.uniforms.uColorA.value.copy(theme.uWarmCore).multiplyScalar(2.0);
     fishMat.uniforms.uColorB.value.copy(theme.uWarmEdge).multiplyScalar(1.5);
   }
+  if (causticMat) {
+    causticMat.uniforms.uColor.value.copy(theme.uCoolCore).lerp(new THREE.Color(0.5, 0.95, 1.0), 0.6);
+  }
+  if (rayMat) {
+    rayMat.uniforms.uColor.value.copy(theme.uCoolCore).lerp(new THREE.Color(0.30, 0.75, 1.0), 0.4);
+  }
+  if (snowMat) {
+    snowMat.uniforms.uColor.value.copy(theme.uCoolEdge).lerp(new THREE.Color(0.7, 0.95, 1.0), 0.5);
+  }
 }
 
 export function disposeVizUnderwater(): void {
@@ -489,6 +683,12 @@ export function disposeVizUnderwater(): void {
     fishMat = null;
     fishMesh = null;
     fishGeo = null;
+    causticMat = null;
+    rayMat = null;
+    rayGroup = null;
+    snowMat = null;
+    snowGeo = null;
+    snowPoints = null;
     bubbleMat = null;
     bubblePoints = null;
     bubbleGeo = null;

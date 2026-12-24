@@ -63,11 +63,12 @@ varying vec3 vViewDir;
 varying vec3 vLocalPos;
 void main() {
   float fres = pow(1.0 - abs(dot(vNormal, vViewDir)), 2.2);
-  // 玻璃几乎透明，只有边缘发光
-  vec3 col = uRippleColor * fres * (0.6 + uBass * 0.4) * uGlow;
+  // 玻璃几乎透明，只有边缘发光（亮度按 HDR 混合安全范围收敛）
+  vec3 col = uRippleColor * fres * (0.35 + uBass * 0.25) * clamp(uGlow, 0.3, 1.2);
   // 水位线处的玻璃折射边（高亮一条环）
   float line = smoothstep(0.15, 0.0, abs(vLocalPos.y - ${WATER_LEVEL.toFixed(2)}));
-  col += uRippleColor * line * 0.5 * uGlow;
+  col += uRippleColor * line * 0.35 * clamp(uGlow, 0.3, 1.2);
+  col = min(col, vec3(1.15));
   float alpha = fres * 0.7 + line * 0.4 + 0.04;
   gl_FragColor = vec4(col, alpha);
 }
@@ -146,26 +147,31 @@ void main(){
   vec3 baseCol = mix(uWaterBright, uWaterDeep, depth);
   // 漩涡条纹叠加（亮色）
   vec3 col = baseCol;
-  col = mix(col, uVortexColor, spiralLine * (0.5 + eye * 0.5));
+  col = mix(col, uVortexColor, spiralLine * (0.45 + eye * 0.35));
   // 中心眼高亮
-  col += uVortexColor * eye * (0.6 + uBass * 0.8);
+  col += uVortexColor * eye * (0.30 + uBass * 0.40);
   // 拖尾纹理
   col += uWaterBright * swirl * 0.15 * (1.0 - eye);
 
   // ─ 水面附近泡沫 ──
   float surfaceProx = smoothstep(2.5, 0.0, ${WATER_LEVEL.toFixed(2)} - p.y);
   float foam = noise(vec3(p.x * 0.8, p.z * 0.8, uTime * 1.2)) * surfaceProx;
-  col = mix(col, vec3(0.9, 0.95, 1.0), foam * 0.6);
+  col = mix(col, vec3(0.9, 0.95, 1.0), foam * 0.35);
 
   // ─ 高频水花 ──
   float splash = noise(p * 1.5 + uTime * 3.0);
-  col += vec3(1.0) * smoothstep(0.75, 0.95, splash) * uTreble * 0.5;
+  col += vec3(1.0) * smoothstep(0.75, 0.95, splash) * uTreble * 0.3;
 
   // ─ 边缘菲涅尔（让球体有体积感）──
   float fres = 1.0 - abs(dot(vNormal, vViewDir));
-  col += uRippleColor * pow(fres, 3.0) * 0.3;
+  col += uRippleColor * pow(fres, 3.0) * 0.2;
 
-  col *= uGlow * (0.9 + uBass * 0.2);
+  // 亮度控制：走后处理时是在线性 HDR 里混合，颜色超过 ~1 就会各通道分别爆掉
+  // （发白 + 彩虹色边），这里做能量收敛 + 上限钳制
+  col *= clamp(uGlow, 0.3, 1.0) * (0.45 + uBass * 0.10);
+  // 按最大通道等比归一（而不是逐通道硬钳）：否则单通道先饱和会把色相拉偏成彩虹边
+  float m = max(col.r, max(col.g, col.b));
+  if (m > 1.0) col /= m;
 
   // 水体半透明，让漩涡叠加可见
   float alpha = 0.85;
@@ -222,7 +228,8 @@ void main(){
   col = mix(col, vec3(0.95, 0.98, 1.0), edge * 0.8);
   col += vec3(1.0) * foam * 0.15 * uHighMid;
 
-  col *= uGlow;
+  col *= clamp(uGlow, 0.3, 1.2) * 0.5;
+  col = min(col, vec3(1.15));
   // 中心透明（能看到水下漩涡），边缘不透明
   float alpha = mix(0.3, 0.85, r) * (0.7 + wave * 0.3);
   gl_FragColor = vec4(col, alpha);
@@ -251,7 +258,8 @@ varying vec3 vViewDir;
 void main(){
   float fres = 1.0 - abs(dot(vNormal, vViewDir));
   float pulse = 0.6 + uBass * 0.8 + sin(uTime * 4.0) * 0.1;
-  vec3 col = uVortexColor * (0.5 + fres * 0.8) * pulse * uGlow;
+  vec3 col = uVortexColor * (0.35 + fres * 0.5) * pulse * clamp(uGlow, 0.3, 1.2) * 0.6;
+  col = min(col, vec3(1.15));
   gl_FragColor = vec4(col, 1.0);
 }
 `;
@@ -262,8 +270,8 @@ export function initVizSphere(): void {
   const t = currentTheme();
   uniforms.uGlow.value = t.uGlowIntensity ?? 0.85;
   uniforms.uRippleColor.value.copy(t.uRippleColor);
-  uniforms.uWaterBright.value.copy(t.uCoolCore).multiplyScalar(0.8).add(new THREE.Color(0.05, 0.3, 0.5));
-  uniforms.uVortexColor.value.copy(t.uRippleColor).multiplyScalar(1.5).add(new THREE.Color(0.2, 0.3, 0.3));
+  uniforms.uWaterBright.value.copy(t.uCoolCore).multiplyScalar(0.45).add(new THREE.Color(0.02, 0.12, 0.22));
+  uniforms.uVortexColor.value.copy(t.uRippleColor).multiplyScalar(0.6).add(new THREE.Color(0.1, 0.22, 0.3));
 
   // 1. 玻璃壳（外层，半径 RADIUS）
   glassMat = new THREE.ShaderMaterial({
@@ -348,8 +356,8 @@ export function applyThemeToVizSphere(): void {
   const t = currentTheme();
   uniforms.uGlow.value = t.uGlowIntensity ?? 0.85;
   uniforms.uRippleColor.value.copy(t.uRippleColor);
-  uniforms.uWaterBright.value.copy(t.uCoolCore).multiplyScalar(0.8).add(new THREE.Color(0.05, 0.3, 0.5));
-  uniforms.uVortexColor.value.copy(t.uRippleColor).multiplyScalar(1.5).add(new THREE.Color(0.2, 0.3, 0.3));
+  uniforms.uWaterBright.value.copy(t.uCoolCore).multiplyScalar(0.45).add(new THREE.Color(0.02, 0.12, 0.22));
+  uniforms.uVortexColor.value.copy(t.uRippleColor).multiplyScalar(0.6).add(new THREE.Color(0.1, 0.22, 0.3));
 }
 
 export function disposeVizSphere(): void {

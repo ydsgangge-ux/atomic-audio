@@ -1,24 +1,28 @@
 /**
- * vizKaleidoscope.ts — 万花筒可视化模式（璀璨折射版）
+ * vizKaleidoscope.ts — 真·万花筒（光学模拟版）
  *
- * 全屏 Shader 实现音频驱动万花筒：
- * - 双层径向对称折叠（不同对称数 → 复杂折射流动）
- * - 从里到外的彩虹光谱折射（HSV 连续色谱）
- * - 中心耀眼核心 + 暖白光晕 → 外缘彩虹光环
- * - 放射光束 / 棱镜细丝 / 同心璀璨环 / 玻璃碎片 / 闪烁星屑
- * - HDR 色调映射保留高光璀璨感
- * - 低频 → 核心爆发 + 整体脉冲
- * - 中频 → 同心环密度
- * - 高频 → 棱镜细丝强度 + 星屑密度
+ * 之前几版都是"放射花纹"，不像万花筒，因为它缺了真实光路的三个要素：
+ *   1. 镜面折叠   — 真实万花筒是 2~3 片镜子围成三角棱镜，画面被镜像复制 N 个扇区
+ *   2. 纵深       — 珠子躺在管子深处，越靠中心（越远）珠子越小越密，无限反射感
+ *   3. 圆窗       — 从目镜看出去是圆形视野，圆外是黑筒壁
+ *
+ * 本实现按这三点重建：
+ *   - 极坐标折叠：角度按 2π/N 取模后对半镜像，得到真正的对称扇区
+ *   - 源平面反向映射：x = 扇区内角度（横向珠子排布），y = 1/r（径向 = 纵深），
+ *     并按时间滚动 → 管子旋转时珠子从深处向外流过
+ *   - 玻璃珠着色：珠体 + 中心亮核 + 边缘高光环 + 闪烁，颜色取自主题
+ *   - 圆窗 + 筒壁 + 镜缝高光 + 霜面颗粒
+ *
+ * 音频：低频 → 珠子更亮更大、滚动加速；中频 → 珠子密度；高频 → 星屑闪烁。
  */
 import * as THREE from 'three';
-import { scene, camera, camState } from './sceneSetup.js';
+import { scene } from './sceneSetup.js';
 import { currentTheme } from './themes.js';
 
 export interface KaleidoscopeParams {
-  symmetry: number;   // 对称段数 4~16
+  symmetry: number;      // 对称段数 4~16
   rotationSpeed: number; // 旋转速度
-  complexity: number;    // 图案复杂度
+  complexity: number;    // 珠子密度
   glow: number;          // 发光强度
 }
 
@@ -32,7 +36,6 @@ export const VIZ_KAL_PARAMS: KaleidoscopeParams = {
 let kalMat: THREE.ShaderMaterial | null = null;
 let kalMesh: THREE.Mesh | null = null;
 let kalOrthoCam: THREE.OrthographicCamera | null = null;
-let savedCam: { perspective: THREE.PerspectiveCamera; distance: number; elevation: number; autoSpin: number } | null = null;
 
 const kalUniforms = {
   uTime: { value: 0 },
@@ -43,6 +46,7 @@ const kalUniforms = {
   uBass: { value: 0 },
   uMid: { value: 0 },
   uTreble: { value: 0 },
+  uAspect: { value: 1 },
   uColor1: { value: new THREE.Color() },
   uColor2: { value: new THREE.Color() },
   uColor3: { value: new THREE.Color() },
@@ -57,6 +61,8 @@ void main() {
 `;
 
 const fragmentShader = /* glsl */ `
+precision highp float;
+
 uniform float uTime;
 uniform float uSymmetry;
 uniform float uRotationSpeed;
@@ -65,247 +71,173 @@ uniform float uGlow;
 uniform float uBass;
 uniform float uMid;
 uniform float uTreble;
-uniform vec3 uColor1;
-uniform vec3 uColor2;
-uniform vec3 uColor3;
+uniform vec3  uColor1;
+uniform vec3  uColor2;
+uniform vec3  uColor3;
+uniform float uAspect;
 varying vec2 vUv;
 
-#define PI 3.14159265359
 #define TAU 6.28318530718
 
-// 极坐标
-vec2 toPolar(vec2 p) {
-  float r = length(p);
-  float a = atan(p.y, p.x);
-  return vec2(r, a);
-}
-
-// 万花筒折叠
-vec2 kaleidoscopeFold(vec2 uv, float segments) {
-  float angle = TAU / segments;
-  vec2 polar = toPolar(uv);
-  float a = mod(polar.y, angle);
-  if (a > angle * 0.5) a = angle - a;
-  return vec2(polar.x, a);
-}
-
-// HSV → RGB
-vec3 hsv2rgb(vec3 c) {
-  vec4 K = vec4(1.0, 2.0/3.0, 1.0/3.0, 3.0);
-  vec3 p = abs(fract(c.xxx + K.xyz) * 6.0 - K.www);
-  return c.z * mix(K.xxx, clamp(p - K.xxx, 0.0, 1.0), c.y);
-}
-
-// 虹彩光谱：基于角度+半径生成连续彩虹
-vec3 spectrum(float t) {
-  return hsv2rgb(vec3(fract(t), 0.85, 1.0));
-}
-
-// hash 噪声
 float hash21(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
   p += dot(p, p + 45.32);
   return fract(p.x * p.y);
 }
 
-// 闪烁星点
-float sparkles(vec2 p, float density) {
-  vec2 cell = floor(p * 80.0);
-  float h = hash21(cell);
-  float pulse = 0.5 + 0.5 * sin(uTime * 4.0 + h * TAU * 4.0);
-  float tw = step(1.0 - density * 0.15, h) * pulse;
-  vec2 f = fract(p * 80.0) - 0.5;
-  float d = length(f);
-  return tw * smoothstep(0.15, 0.0, d) * 2.0;
+/* 玻璃珠层：3x3 邻域采样，避免珠子被格子裁切 */
+vec3 beads(vec2 p, float t, float dens) {
+  vec3 acc = vec3(0.0);
+  for (int y = -1; y <= 1; y++) {
+    for (int x = -1; x <= 1; x++) {
+      vec2 cell = floor(p) + vec2(float(x), float(y));
+      float h = hash21(cell);
+      // 格内随机偏移 → 珠子不是规整网格
+      vec2 c = cell + 0.5 + (vec2(hash21(cell + 3.1), hash21(cell + 7.7)) - 0.5) * 0.62;
+      float d = length(p - c);
+      // 随机大小；密度越高珠子越小越多
+      float rad = mix(0.17, 0.40, hash21(cell + 11.3)) * (1.0 / dens);
+      if (d < rad * 1.4) {
+        float body = smoothstep(rad, rad * 0.52, d);
+        float core = smoothstep(rad * 0.55, 0.0, d);
+        // 玻璃边缘的亮环（折射高光）
+        float rim = smoothstep(rad * 1.02, rad * 0.66, d) * smoothstep(rad * 0.34, rad * 0.78, d);
+        vec3 col = mix(uColor1, uColor2, hash21(cell + 21.7));
+        col = mix(col, uColor3, step(0.74, hash21(cell + 33.1)));
+        float twk = 0.62 + 0.38 * sin(t * (1.1 + h * 2.4) + h * 41.0);
+        acc += col * (body * 0.52 + core * 0.85) * twk;
+        acc += vec3(0.92, 0.96, 1.0) * rim * 0.30;
+        acc += vec3(1.0) * pow(core, 3.0) * 0.55;
+      }
+    }
+  }
+  return acc;
 }
 
 void main() {
-  vec2 uv = (vUv - 0.5) * 2.0;
-  float r0 = length(uv);
+  // 中心坐标（x 乘宽高比 → 圆窗在屏幕上保持正圆）
+  vec2 p = (vUv - 0.5) * 2.0;
+  p.x *= uAspect;
+  float r = length(p);
 
-  // 双向旋转（内外反向）产生折射流动感
-  float rot1 = uTime * uRotationSpeed;
-  float rot2 = -uTime * uRotationSpeed * 0.6;
-  float ca1 = cos(rot1), sa1 = sin(rot1);
-  float ca2 = cos(rot2), sa2 = sin(rot2);
-  vec2 uv1 = mat2(ca1, -sa1, sa1, ca1) * uv;
-  vec2 uv2 = mat2(ca2, -sa2, sa2, ca2) * uv;
+  /* ---------- 1. 镜面折叠 ---------- */
+  float N = max(4.0, floor(uSymmetry + 0.5));
+  float seg = TAU / N;
+  float ang = atan(p.y, p.x) + uTime * uRotationSpeed * 0.42;
+  float a = mod(ang, seg);
+  a = abs(a - seg * 0.5);            // 对半镜像 → 真万花筒的对称
+  float wedge = a / (seg * 0.5);     // 0..1，扇区内归一化角度
 
-  // 低频脉冲缩放
-  float pulse = 1.0 + uBass * 0.35;
-  uv1 /= pulse;
-  uv2 /= pulse;
+  /* ---------- 2. 纵深映射 ---------- */
+  float depth = 1.0 / max(r, 0.045);              // 越靠中心越深
+  float scroll = uTime * (0.30 + uRotationSpeed * 0.55 + uBass * 1.1);
+  float dens = clamp(uComplexity, 0.4, 3.0);
+  vec2 src = vec2(wedge * 3.2 * dens, depth * 1.25 - scroll);
 
-  // 两层万花筒折叠（不同对称数 → 更复杂折射）
-  vec2 p1 = kaleidoscopeFold(uv1, uSymmetry);
-  vec2 p2 = kaleidoscopeFold(uv2, max(4.0, uSymmetry * 0.5));
+  /* ---------- 3. 珠子 ---------- */
+  vec3 col = beads(src, uTime, dens) * uGlow;
+  // 深处（中心）整体压暗，形成管子的纵深感
+  col *= mix(0.42, 1.0, smoothstep(0.02, 0.30, r));
 
-  float r1 = p1.x;
-  float a1 = p1.y;
-  float r2 = p2.x;
-  float a2 = p2.y;
+  /* ---------- 4. 镜缝高光 ---------- */
+  float seam = smoothstep(0.05, 0.0, wedge) + smoothstep(0.95, 1.0, wedge);
+  col += mix(uColor2, vec3(1.0), 0.45) * seam * 0.20 * (0.55 + uBass * 1.2);
 
-  // ====== 璀璨折射颜色层 ======
-  // 核心：从内到外的彩虹色环 + 角度色谱折射
-  vec3 col = vec3(0.0);
+  /* ---------- 5. 星屑（高频） ---------- */
+  float sp = hash21(floor(src * 26.0));
+  col += vec3(0.85, 0.95, 1.0) * step(0.988, sp) * uTreble * 1.1;
 
-  // 层1：彩虹折射环（沿半径渐变 + 角度偏移）
-  float hue1 = r1 * 0.6 - uTime * 0.05 + a1 / TAU * 0.5;
-  vec3 rainbow1 = spectrum(hue1);
+  /* ---------- 6. 圆窗 + 筒壁 ---------- */
+  const float CR = 0.92;
+  float inside = smoothstep(CR + 0.012, CR - 0.012, r);
+  float ring = smoothstep(CR - 0.030, CR - 0.004, r) * inside;
+  vec3 wall = uColor1 * 0.045;                    // 筒壁几乎全黑
+  col = mix(wall, col, inside);
+  col += vec3(1.0) * ring * 0.16 * (0.45 + uBass);
 
-  // 层2：反向流动彩虹
-  float hue2 = r2 * 0.45 + uTime * 0.08 + a2 / TAU * 0.6;
-  vec3 rainbow2 = spectrum(hue2 + 0.33);
+  /* ---------- 7. 霜面颗粒 + 柔和色调映射 ---------- */
+  col *= 0.975 + 0.025 * hash21(vUv * vec2(937.0, 731.0) + uTime);
+  col = col / (1.0 + col * 0.75);
+  col *= 1.18;                                    // 提亮回饱和
 
-  // 层3：高频棱镜细丝（细密折射线）
-  float prismLines = sin(r1 * (30.0 + uComplexity * 10.0) + a1 * uSymmetry + uTime * 2.0);
-  prismLines = pow(max(0.0, prismLines), 6.0);
-  vec3 prism = spectrum(hue1 + 0.5) * prismLines * (1.5 + uTreble * 2.0);
-
-  // 层4：放射光束（从中心射出）
-  float beamCount = uSymmetry * 2.0;
-  float beams = pow(max(0.0, sin(a1 * beamCount)), 12.0);
-  float beamFalloff = exp(-r1 * 1.5);
-  vec3 beamColor = spectrum(hue1 + 0.15) * beams * beamFalloff * 2.5;
-
-  // 层5：同心璀璨环（亮带）
-  float ringPos = r1 * (6.0 + uMid * 3.0);
-  float rings = smoothstep(0.04, 0.0, abs(fract(ringPos + uTime * 0.3) - 0.5));
-  vec3 ringColor = spectrum(hue1 + 0.4) * rings * 1.8;
-
-  // 层6：分形玻璃碎片
-  float facets = sin(r1 * 12.0 + a1 * 8.0) * cos(r2 * 10.0 - a2 * 6.0 + uTime);
-  facets = abs(facets);
-  facets = pow(facets, 3.0);
-  vec3 facetColor = spectrum(hue1 + facets * 0.3) * facets * 1.2;
-
-  // 主题色调融入
-  vec3 themeMix = mix(uColor1, uColor2, r1);
-  themeMix = mix(themeMix, uColor3, a1 / (PI / uSymmetry));
-
-  // ====== 合成 ======
-  col += rainbow1 * 0.35;
-  col += rainbow2 * 0.25;
-  col += prism;
-  col += beamColor;
-  col += ringColor;
-  col += facetColor;
-  col = mix(col, col * themeMix + themeMix * 0.3, 0.35);
-
-  // ====== 中心耀眼核心 ======
-  float core = exp(-r0 * 4.5) * (3.0 + uBass * 4.0);
-  vec3 coreColor = mix(vec3(1.0, 0.95, 0.85), spectrum(uTime * 0.1), 0.4);
-  col += coreColor * core;
-
-  // 内层光晕（暖白 → 彩虹过渡）
-  float innerGlow = exp(-r0 * 1.8) * (1.0 + uBass * 1.5);
-  col += spectrum(r0 * 0.8 + uTime * 0.05) * innerGlow * 0.8;
-
-  // ====== 闪烁星屑（璀璨颗粒）======
-  float sparkDensity = 1.0 + uTreble * 3.0 + uComplexity;
-  col += spectrum(hash21(floor(uv * 50.0)) + uTime * 0.1) * sparkles(uv, sparkDensity) * 1.5;
-
-  // ====== 外缘彩虹环（折射出的彩色光晕）======
-  float outerRing = smoothstep(0.85, 0.95, r0) - smoothstep(0.97, 1.05, r0);
-  col += spectrum(r0 * 1.5 + uTime * 0.2) * outerRing * 2.5;
-
-  // ====== 整体增亮 ======
-  col *= uGlow;
-  col *= 1.0 + uBass * 0.6;
-
-  // HDR 色调映射（保留高光璀璨感）
-  col = col / (1.0 + col * 0.4);
-  col = pow(col, vec3(0.85));
-
-  // 边缘柔和暗角
-  float vignette = 1.0 - smoothstep(0.7, 1.25, r0);
-  col *= mix(0.85, 1.0, vignette);
-
-  gl_FragColor = vec4(col, 1.0);
+  gl_FragColor = vec4(max(col, 0.0), 1.0);
 }
 `;
 
-export function initVizKaleidoscope(): void {
-  disposeVizKaleidoscope();
-  const t = currentTheme();
-  
-  kalUniforms.uColor1.value.copy(t.uBaseColor1 || new THREE.Color(0x00ff88));
-  kalUniforms.uColor2.value.copy(t.uBaseColor2 || new THREE.Color(0x0088ff));
-  kalUniforms.uColor3.value.copy(t.uCoolCore || new THREE.Color(0xff00ff));
+/** 同步参数到 uniform */
+function syncParams(): void {
   kalUniforms.uSymmetry.value = VIZ_KAL_PARAMS.symmetry;
   kalUniforms.uRotationSpeed.value = VIZ_KAL_PARAMS.rotationSpeed;
   kalUniforms.uComplexity.value = VIZ_KAL_PARAMS.complexity;
   kalUniforms.uGlow.value = VIZ_KAL_PARAMS.glow;
-  
+}
+
+function resize(): void {
+  if (!kalOrthoCam || !kalMesh) return;
+  const aspect = window.innerWidth / window.innerHeight;
+  kalOrthoCam.left = -aspect;
+  kalOrthoCam.right = aspect;
+  kalOrthoCam.top = 1;
+  kalOrthoCam.bottom = -1;
+  kalOrthoCam.updateProjectionMatrix();
+  kalUniforms.uAspect.value = aspect;
+  kalMesh.scale.set(aspect, 1, 1);
+}
+
+export function initVizKaleidoscope(): void {
+  kalOrthoCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
+  kalOrthoCam.position.z = 2;
+
   kalMat = new THREE.ShaderMaterial({
     uniforms: kalUniforms,
     vertexShader,
     fragmentShader,
-    side: THREE.DoubleSide,
+    depthTest: false,
+    depthWrite: false,
   });
-  
-  // 全屏平面：用正交相机确保完美覆盖
-  const geo = new THREE.PlaneGeometry(2, 2);
-  kalMesh = new THREE.Mesh(geo, kalMat);
+
+  kalMesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), kalMat);
   kalMesh.frustumCulled = false;
-  kalMesh.renderOrder = 999;
   scene.add(kalMesh);
-  
-  // 保存透视相机状态，切换到正交相机
-  savedCam = {
-    perspective: camera,
-    distance: camState.distance,
-    elevation: camState.elevation,
-    autoSpin: camState.autoSpin,
-  };
-  
-  // 创建正交相机覆盖全屏
-  const aspect = window.innerWidth / window.innerHeight;
-  const frustum = 1;
-  kalOrthoCam = new THREE.OrthographicCamera(
-    -frustum * aspect, frustum * aspect,
-    frustum, -frustum,
-    0.1, 10
-  );
-  kalOrthoCam.position.z = 1;
-  
-  // 替换全局 camera 引用
+
+  // postFX 检测到这个全局变量后会改用正交相机直接渲染（跳过 composer）
   (globalThis as any).__kalCamera = kalOrthoCam;
+
+  syncParams();
+  applyThemeToVizKaleidoscope();
+  resize();
+  window.addEventListener('resize', resize);
 }
 
-export function updateVizKaleidoscope(_now: number, dt: number, data: { colMag?: Float32Array; subBass: number; bass: number; mid: number; legacyTreble: number }): void {
-  if (!kalMat || !kalMesh) return;
-  
-  const time = _now * 0.001;
-  kalMat.uniforms.uTime.value = time;
-  
-  // 音频频段映射
-  const bass = Math.min(1, data.subBass + data.bass);
-  const mid = data.mid;
-  const treble = data.legacyTreble;
-  
-  kalMat.uniforms.uBass.value = bass;
-  kalMat.uniforms.uMid.value = mid;
-  kalMat.uniforms.uTreble.value = treble;
-  
-  // 对称数随中频动态变化（平滑插值）
-  const targetSymmetry = VIZ_KAL_PARAMS.symmetry + mid * 4;
-  kalMat.uniforms.uSymmetry.value = THREE.MathUtils.lerp(
-    kalMat.uniforms.uSymmetry.value,
-    targetSymmetry,
-    dt / 1000 * 2
-  );
+export function updateVizKaleidoscope(now: number, _dt: number, data?: any): void {
+  if (!kalMat) return;
+  kalUniforms.uTime.value = now * 0.001;
+  const bass = data?.bass ?? 0;
+  const mid = data?.mid ?? 0;
+  const treble = data?.treble ?? 0;
+  // 轻平滑，避免珠子亮度抖动
+  kalUniforms.uBass.value += (bass - kalUniforms.uBass.value) * 0.18;
+  kalUniforms.uMid.value += (mid - kalUniforms.uMid.value) * 0.15;
+  kalUniforms.uTreble.value += (treble - kalUniforms.uTreble.value) * 0.25;
 }
 
 export function applyThemeToVizKaleidoscope(): void {
-  if (!kalMat) return;
-  const t = currentTheme();
-  kalMat.uniforms.uColor1.value.copy(t.uBaseColor1 || new THREE.Color(0x00ff88));
-  kalMat.uniforms.uColor2.value.copy(t.uBaseColor2 || new THREE.Color(0x0088ff));
-  kalMat.uniforms.uColor3.value.copy(t.uCoolCore || new THREE.Color(0xff00ff));
+  const th = currentTheme();
+  kalUniforms.uColor1.value.copy(th.uCoolCore);
+  kalUniforms.uColor2.value.copy(th.uWarmCore);
+  kalUniforms.uColor3.value.copy(th.uWarmEdge);
+}
+
+export function setKalParam(key: keyof KaleidoscopeParams, value: number): void {
+  (VIZ_KAL_PARAMS as any)[key] = value;
+  syncParams();
 }
 
 export function disposeVizKaleidoscope(): void {
+  window.removeEventListener('resize', resize);
+  if ((globalThis as any).__kalCamera === kalOrthoCam) {
+    delete (globalThis as any).__kalCamera;
+  }
   if (kalMesh) {
     scene.remove(kalMesh);
     kalMesh.geometry.dispose();
@@ -316,36 +248,4 @@ export function disposeVizKaleidoscope(): void {
     kalMat = null;
   }
   kalOrthoCam = null;
-  savedCam = null;
-  delete (globalThis as any).__kalCamera;
-}
-
-export function setKalParam(key: keyof KaleidoscopeParams, value: number): void {
-  VIZ_KAL_PARAMS[key] = value;
-  if (key === 'symmetry' && kalMat) {
-    kalMat.uniforms.uSymmetry.value = value;
-  }
-  if (key === 'rotationSpeed' && kalMat) {
-    kalMat.uniforms.uRotationSpeed.value = value;
-  }
-  if (key === 'complexity' && kalMat) {
-    kalMat.uniforms.uComplexity.value = value;
-  }
-  if (key === 'glow' && kalMat) {
-    kalMat.uniforms.uGlow.value = value;
-  }
-}
-
-/** 获取万花筒正交相机（渲染循环中切换用） */
-export function getKalOrthoCamera(): THREE.OrthographicCamera | null {
-  return kalOrthoCam;
-}
-
-/** 恢复透视相机 */
-export function restorePerspectiveCamera(): void {
-  if (savedCam) {
-    camState.distance = savedCam.distance;
-    camState.elevation = savedCam.elevation;
-    camState.autoSpin = savedCam.autoSpin;
-  }
 }

@@ -336,8 +336,9 @@
         <option value="underwater">海底场景</option>
         <option value="flag">广场升旗</option>
         <option value="kaleidoscope">万花筒</option>
-        <option value="kaleido">新万花筒</option>
-        <option value="kaleidoMotion">运动万花筒</option>
+        <option value="bars">经典频谱柱</option>
+        <option value="radial">圆形频谱</option>
+        <option value="lissajous">李萨如曲线</option>
       </select>
     </div>
     <div class="tune-row">
@@ -418,7 +419,7 @@
       <input type="range" id="tune-bh-glow" min="0.1" max="1.5" step="0.05" value="0.5" />
     </div>
     <div class="tune-row" data-viz="blackhole" style="display:none;">
-      <div class="tune-row-head"><label>能量弧活跃度</label><span class="tune-val" id="val-bh-intake">1.00</span></div>
+      <div class="tune-row-head"><label>吸积盘强度</label><span class="tune-val" id="val-bh-intake">1.00</span></div>
       <input type="range" id="tune-bh-intake" min="0" max="3" step="0.1" value="1.0" />
     </div>
     <div class="tune-row" data-viz="blackhole" style="display:none;">
@@ -511,6 +512,18 @@
     <div class="tune-row" data-viz="tron" style="display:none;">
       <div class="tune-row-head"><label>隧道宽度</label><span class="tune-val" id="val-tron-width">14</span></div>
       <input type="range" id="tune-tron-width" min="8" max="20" step="1" value="14" />
+    </div>
+    <div class="tune-row" data-viz="tron" style="display:none;">
+      <div class="tune-row-head"><label>网格亮度</label><span class="tune-val" id="val-tron-grid">1.00</span></div>
+      <input type="range" id="tune-tron-grid" min="0.2" max="2" step="0.05" value="1.0" />
+    </div>
+    <div class="tune-row" data-viz="tron" style="display:none;">
+      <div class="tune-row-head"><label>雾纵深</label><span class="tune-val" id="val-tron-fog">1.00</span></div>
+      <input type="range" id="tune-tron-fog" min="0.3" max="2.5" step="0.05" value="1.0" />
+    </div>
+    <div class="tune-row" data-viz="tron" style="display:none;">
+      <div class="tune-row-head"><label>音乐响应</label><span class="tune-val" id="val-tron-react">1.00</span></div>
+      <input type="range" id="tune-tron-react" min="0" max="2" step="0.05" value="1.0" />
     </div>
 
     <div class="tune-row" data-viz="fireworks" style="display:none;border-top:1px solid rgba(255,255,255,0.1);padding-top:8px;margin-top:4px;">
@@ -643,62 +656,6 @@
     <div class="tune-row" data-viz="kaleidoscope" style="display:none;">
       <div class="tune-row-head"><label>发光强度</label><span class="tune-val" id="val-kal-glow">1.20</span></div>
       <input type="range" id="tune-kal-glow" min="0.3" max="3" step="0.05" value="1.2" />
-    </div>
-
-    <div class="tune-row" data-viz="kaleido" style="display:none;border-top:1px solid rgba(255,255,255,0.1);padding-top:8px;margin-top:4px;">
-      <div class="tune-row-head"><label style="color:#66ffcc;font-weight:700;">新万花筒</label></div>
-    </div>
-    <div class="tune-row" data-viz="kaleido" style="display:none;">
-      <div class="tune-row-head"><label>对称重数</label><span class="tune-val" id="val-kld-segments">10</span></div>
-      <input type="range" id="tune-kld-segments" min="6" max="16" step="1" value="10" />
-    </div>
-    <div class="tune-row" data-viz="kaleido" style="display:none;">
-      <div class="tune-row-head"><label>旋转速度</label><span class="tune-val" id="val-kld-speed">1.00</span></div>
-      <input type="range" id="tune-kld-speed" min="0" max="2" step="0.05" value="1.0" />
-    </div>
-    <div class="tune-row" data-viz="kaleido" style="display:none;">
-      <div class="tune-row-head"><label>整体亮度</label><span class="tune-val" id="val-kld-glow">1.00</span></div>
-      <input type="range" id="tune-kld-glow" min="0.2" max="2" step="0.05" value="1.0" />
-    </div>
-    <div class="tune-row" data-viz="kaleido" style="display:none;">
-      <div class="tune-row-head"><label>符文密度</label><span class="tune-val" id="val-kld-density">1.00</span></div>
-      <input type="range" id="tune-kld-density" min="0.5" max="2" step="0.05" value="1.0" />
-    </div>
-    <div class="tune-row" data-viz="kaleido" style="display:none;">
-      <div class="tune-row-head"><label>中心色相</label><span class="tune-val" id="val-kld-hue">0.28</span></div>
-      <input type="range" id="tune-kld-hue" min="0" max="1" step="0.01" value="0.28" />
-    </div>
-
-    <div class="tune-row" data-viz="kaleidoMotion" style="display:none;border-top:1px solid rgba(255,255,255,0.1);padding-top:8px;margin-top:4px;">
-      <div class="tune-row-head"><label style="color:#66ffcc;font-weight:700;">运动万花筒</label></div>
-    </div>
-    <div class="tune-row" data-viz="kaleidoMotion" style="display:none;">
-      <div class="tune-row-head"><label>对称重数</label><span class="tune-val" id="val-kldm-segments">10</span></div>
-      <input type="range" id="tune-kldm-segments" min="6" max="16" step="1" value="10" />
-    </div>
-    <div class="tune-row" data-viz="kaleidoMotion" style="display:none;">
-      <div class="tune-row-head"><label>旋转速度</label><span class="tune-val" id="val-kldm-speed">1.00</span></div>
-      <input type="range" id="tune-kldm-speed" min="0" max="2" step="0.05" value="1.0" />
-    </div>
-    <div class="tune-row" data-viz="kaleidoMotion" style="display:none;">
-      <div class="tune-row-head"><label>整体亮度</label><span class="tune-val" id="val-kldm-glow">1.00</span></div>
-      <input type="range" id="tune-kldm-glow" min="0.2" max="2" step="0.05" value="1.0" />
-    </div>
-    <div class="tune-row" data-viz="kaleidoMotion" style="display:none;">
-      <div class="tune-row-head"><label>符文密度</label><span class="tune-val" id="val-kldm-density">1.00</span></div>
-      <input type="range" id="tune-kldm-density" min="0.5" max="2" step="0.05" value="1.0" />
-    </div>
-    <div class="tune-row" data-viz="kaleidoMotion" style="display:none;">
-      <div class="tune-row-head"><label>中心色相</label><span class="tune-val" id="val-kldm-hue">0.28</span></div>
-      <input type="range" id="tune-kldm-hue" min="0" max="1" step="0.01" value="0.28" />
-    </div>
-    <div class="tune-row" data-viz="kaleidoMotion" style="display:none;">
-      <div class="tune-row-head"><label>背景图案</label><span class="tune-val" id="val-kldm-pattern">1</span></div>
-      <input type="range" id="tune-kldm-pattern" min="0" max="3" step="1" value="1" />
-    </div>
-    <div class="tune-row" data-viz="kaleidoMotion" style="display:none;">
-      <div class="tune-row-head"><label>螺旋缠绕</label><span class="tune-val" id="val-kldm-twist">3.0</span></div>
-      <input type="range" id="tune-kldm-twist" min="1" max="8" step="0.5" value="3.0" />
     </div>
 
 

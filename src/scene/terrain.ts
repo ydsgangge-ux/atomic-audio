@@ -503,6 +503,11 @@ export function updateStars(dt: number): void {
   stars.rotation.y += 0.00002 * dt;
 }
 
+/** 其他可视化模式（如烟花）可以隐藏这套共享星空，避免和自身夜空打架 */
+export function setStarsVisible(v: boolean): void {
+  stars.visible = v;
+}
+
 /* ---------- 主题切换时更新 uniform ---------- */
 // 用户实时调参的覆盖值（undefined = 用主题默认值）
 const overrides: { glow?: number; echo?: number; rotation?: number; rippleColor?: THREE.Color } = {};

@@ -1,23 +1,28 @@
 /**
- * vizBlackHole.ts — 星际穿越 Gargantua 风格引力透镜黑洞
+ * vizBlackHole.ts — 史瓦西黑洞（引力透镜光线步进版）
+ *
+ * 旧实现是"黑球 + 300 条椭圆线框 + 星点"，看起来就是一堆旋转的线条。
+ * 这里改成真正的物理光路：一个铺满屏幕的 quad，每个像素都从相机出发
+ * 沿引力场积分光子轨迹（加速度 a = -1.5 · h² · r / |r|⁵，h 为角动量），
+ * 于是事件视界、光子环、吸积盘被"弯"到黑洞上方的弧、被透镜扭曲的星空
+ * 全部是积分出来的结果，而不是画出来的线。
  *
  * 视觉元素：
- * - 中心事件视界（纯黑球体）
- * - 无数完整椭圆环（包裹黑洞，水平宽度 = 2 × 垂直高度，形成引力透镜光网）
- * - 远处星空（左右两侧小星点，背景感）
+ * - 事件视界（黑洞阴影）：落入 r < rs 的光线 → 纯黑
+ * - 吸积盘：两次穿越盘面（正面 + 被引力抬到上方的背面）自然形成
+ * - 相对论集束：靠近观察者一侧的盘面明显更亮更蓝
+ * - 开普勒剪切：内圈转得快，湍流被拉成螺旋纹
  *
- * 音频驱动：
- * - 低音 → 整体亮度+环的脉动+流动速度
- * - 高频 → 环的抖动+星空闪烁
+ * 音频驱动：低音 → 盘亮度 + 轻微内径脉动；高频 → 湍流细节 + 星点闪烁
  */
 import * as THREE from 'three';
-import { scene } from './sceneSetup.js';
-import { currentVizQualityAdapt } from './config.js';
+import { scene, camera } from './sceneSetup.js';
+import { getQuality } from './config.js';
 
 export interface BlackHoleParams {
   glow: number;      // 整体亮度
-  intake: number;    // 能量环活跃度
-  spin: number;      // 旋转速度
+  intake: number;    // 吸积盘强度（原"能量弧活跃度"）
+  spin: number;      // 盘旋转速度
   particles: number; // 星空密度
 }
 
@@ -29,388 +34,321 @@ export const VIZ_BH_PARAMS: BlackHoleParams = {
 };
 
 let group: THREE.Group | null = null;
-let lineMat: THREE.ShaderMaterial | null = null;
-let starMat: THREE.ShaderMaterial | null = null;
-let horizon: THREE.Mesh | null = null;
-let energyLines: THREE.LineSegments | null = null;
-let stars: THREE.Points | null = null;
-let starGeo: THREE.BufferGeometry | null = null;
-let starCount = 0;
+let quad: THREE.Mesh | null = null;
+let mat: THREE.ShaderMaterial | null = null;
 
-const MAX_STARS = 2000;
-const MAX_RINGS = 300;       // 椭圆环总数
-const SEG_PER_RING = 64;     // 每环的细分段数
+/* ---------- 物理与调参常量 ---------- */
+/** 事件视界半径（世界单位，黑洞质量线性缩放） */
+const RS = 1.0;
+/** 吸积盘内外半径 */
+const DISK_IN = 2.6;
+const DISK_OUT = 9.6;
+/** 盘面法线（略微倾斜：让默认视角接近"侧看"，出现星际穿越那种扁平盘 + 顶部拱形） */
+const DISK_NORMAL = new THREE.Vector3(0.0, 0.86, -0.5).normalize();
+/** 黑洞所在位置 */
+const BH_POS = new THREE.Vector3(0, 3.2, -1.0);
 
-const commonUniforms = {
+/** 每个画质档的光线步进次数（步数越多，透镜缠绕与光子环越准，越吃 GPU） */
+const STEP_BY_QUALITY: Record<string, number> = {
+  low: 44,
+  medium: 62,
+  high: 88,
+  ultra: 118,
+  insane: 100,
+};
+
+/* ---------- uniforms ---------- */
+const uniforms = {
   uTime: { value: 0 },
   uBass: { value: 0 },
   uTreble: { value: 0 },
   uGlow: { value: 0.5 },
   uSpin: { value: 1.0 },
   uIntake: { value: 1.0 },
+  uStars: { value: 1.0 },
+  uBHPos: { value: BH_POS.clone() },
+  uDiskNormal: { value: DISK_NORMAL.clone() },
+  uDiskE1: { value: new THREE.Vector3(1, 0, 0) },
+  uDiskE2: { value: new THREE.Vector3(0, 0, 1) },
+  uCamPos: { value: new THREE.Vector3() },
+  uCamWorld: { value: new THREE.Matrix4() },
+  uProjInv: { value: new THREE.Matrix4() },
 };
 
-// 椭圆环 shader：每个环是完整闭合椭圆，水平宽度 = 2 × 垂直高度
-const ringVertexShader = /* glsl */ `
-uniform float uTime;
-uniform float uBass;
-uniform float uTreble;
-uniform float uSpin;
-uniform float uIntake;
-attribute float aT;         // 沿环的进度 0~1
-attribute float aRingId;    // 环编号
-attribute float aTheta;     // 环绕Y轴的朝向角度
-attribute float aPhi;       // 环平面的倾斜角度
-attribute float aRadius;    // 水平半径
-attribute float aWidthRatio; // 宽高比（水平/垂直），默认2.0
-attribute float aOrientation; // 0=垂直立环, 1=水平平躺环
-varying float vT;
-varying float vRingId;
+// 盘面基向量：由法线构造一组正交基，供极坐标采样使用
+{
+  const n = DISK_NORMAL;
+  const ref = Math.abs(n.z) < 0.9 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0);
+  const e1 = new THREE.Vector3().crossVectors(n, ref).normalize();
+  const e2 = new THREE.Vector3().crossVectors(n, e1).normalize();
+  uniforms.uDiskE1.value.copy(e1);
+  uniforms.uDiskE2.value.copy(e2);
+}
 
-void main() {
-  vT = aT;
-  vRingId = aRingId;
-  // 完整椭圆环：角度 0~2π
-  float ang = aT * 6.2831853;
-  float ca = cos(ang);
-  float sa = sin(ang);
-  // 椭圆：水平半径 aRadius，垂直半径 aRadius / aWidthRatio
-  float vRadius = aRadius / aWidthRatio;
-  vec3 local = vec3(aRadius * ca, vRadius * sa, 0.0);
+const VERT = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    // 直接输出裁剪空间坐标 → 无论相机在哪，这个 quad 都铺满屏幕
+    gl_Position = vec4(position.xy, 1.0, 1.0);
+  }
+`;
 
-  vec3 tilted;
-  if (aOrientation > 0.5) {
-    // 水平平躺环：绕X轴旋转90°，让椭圆平铺在赤道平面
-    // local(x,y,z) -> (x, 0, y) 翻倒，再用aPhi做轻微倾斜
-    float cp = cos(aPhi), sp = sin(aPhi);
-    tilted = vec3(
-      local.x,
-      local.y * sp,
-      local.y * cp
-    );
-  } else {
-    // 垂直立环：绕Z轴倾斜 aPhi
-    float cp = cos(aPhi), sp = sin(aPhi);
-    tilted = vec3(
-      local.x,
-      local.y * cp - local.z * sp,
-      local.y * sp + local.z * cp
+const FRAG = /* glsl */ `
+  uniform float uTime;
+  uniform float uBass;
+  uniform float uTreble;
+  uniform float uGlow;
+  uniform float uSpin;
+  uniform float uIntake;
+  uniform float uStars;
+  uniform vec3 uBHPos;
+  uniform vec3 uDiskNormal;
+  uniform vec3 uDiskE1;
+  uniform vec3 uDiskE2;
+  uniform vec3 uCamPos;
+  uniform mat4 uCamWorld;
+  uniform mat4 uProjInv;
+  varying vec2 vUv;
+
+  const float RS = ${RS.toFixed(4)};
+  const float DISK_IN = ${DISK_IN.toFixed(4)};
+  const float DISK_OUT = ${DISK_OUT.toFixed(4)};
+
+  /* ---------- 噪声 ---------- */
+  float hash13(vec3 p3) {
+    p3 = fract(p3 * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+  }
+
+  float vnoise(vec3 x) {
+    vec3 i = floor(x);
+    vec3 f = fract(x);
+    f = f * f * (3.0 - 2.0 * f);
+    float n000 = hash13(i + vec3(0.0, 0.0, 0.0));
+    float n100 = hash13(i + vec3(1.0, 0.0, 0.0));
+    float n010 = hash13(i + vec3(0.0, 1.0, 0.0));
+    float n110 = hash13(i + vec3(1.0, 1.0, 0.0));
+    float n001 = hash13(i + vec3(0.0, 0.0, 1.0));
+    float n101 = hash13(i + vec3(1.0, 0.0, 1.0));
+    float n011 = hash13(i + vec3(0.0, 1.0, 1.0));
+    float n111 = hash13(i + vec3(1.0, 1.0, 1.0));
+    return mix(
+      mix(mix(n000, n100, f.x), mix(n010, n110, f.x), f.y),
+      mix(mix(n001, n101, f.x), mix(n011, n111, f.x), f.y),
+      f.z
     );
   }
-  // 再绕Y轴旋转 aTheta（朝向）
-  float ct = cos(aTheta), st = sin(aTheta);
-  vec3 pos = vec3(
-    tilted.x * ct - tilted.z * st,
-    tilted.y,
-    tilted.x * st + tilted.z * ct
-  );
-  // 高频抖动
-  float jitter = sin(aT * 30.0 + uTime * 8.0 + aRingId * 5.0) * uTreble * 0.12 * uIntake;
-  pos.y += jitter;
-  // 整体随时间缓慢旋转
-  float rotY = uTime * 0.05 * uSpin;
-  float cs = cos(rotY), sn = sin(rotY);
-  vec3 finalPos = vec3(
-    pos.x * cs - pos.z * sn,
-    pos.y,
-    pos.x * sn + pos.z * cs
-  );
-  // 低音脉动：环呼吸
-  finalPos *= 1.0 + uBass * 0.06 * uIntake;
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(finalPos, 1.0);
-}
-`;
 
-const ringFragmentShader = /* glsl */ `
-uniform float uTime;
-uniform float uBass;
-uniform float uGlow;
-uniform float uIntake;
-varying float vT;
-varying float vRingId;
+  float fbm(vec3 p) {
+    float a = 0.5;
+    float s = 0.0;
+    for (int i = 0; i < 4; i++) {
+      s += a * vnoise(p);
+      p *= 2.03;
+      a *= 0.5;
+    }
+    return s;
+  }
 
-void main() {
-  // 沿环流动的亮带（多条流动光波）
-  float flow1 = fract(vT * 2.0 - uTime * (0.6 + uBass * 1.5) * uIntake + vRingId * 0.13);
-  float flow2 = fract(vT * 3.0 + uTime * (0.4 + uBass * 1.0) * uIntake - vRingId * 0.21);
-  float band1 = pow(1.0 - flow1, 6.0);
-  float band2 = pow(1.0 - flow2, 8.0) * 0.7;
-  float band = band1 + band2;
-  // 基础亮度
-  float base = 0.12 + 0.08 * sin(vT * 6.28318 * 3.0 + vRingId);
-  float bright = base + band * (0.8 + uBass * 1.2);
-  // 颜色：金橙色调，流动处偏白热
-  vec3 baseCol = vec3(0.95, 0.55, 0.15);
-  vec3 hotCol  = vec3(1.0, 0.92, 0.7);
-  vec3 col = mix(baseCol, hotCol, band);
-  col *= bright * uGlow * 2.5;
-  float alpha = (0.15 + band * 0.85) * uIntake;
-  gl_FragColor = vec4(col, alpha);
-}
-`;
-
-// 远处星空 shader
-const starVertexShader = /* glsl */ `
-uniform float uTime;
-uniform float uTreble;
-uniform float uPixelRatio;
-attribute float aSeed;
-attribute float aSide;
-attribute float aY;
-attribute float aZ;
-attribute float aSize;
-varying float vTwinkle;
-void main() {
-  vec3 pos = vec3(aSide * (25.0 + aSeed * 15.0), aY, aZ);
-  vec4 mv = modelViewMatrix * vec4(pos, 1.0);
-  gl_Position = projectionMatrix * mv;
-  vTwinkle = 0.4 + 0.6 * sin(uTime * (1.0 + aSeed * 3.0) + aSeed * 10.0);
-  vTwinkle *= 0.5 + uTreble * 0.7;
-  gl_PointSize = aSize * uPixelRatio * (80.0 / -mv.z);
-}
-`;
-
-const starFragmentShader = /* glsl */ `
-varying float vTwinkle;
-void main() {
-  vec2 c = gl_PointCoord - 0.5;
-  float d = length(c);
-  if (d > 0.5) discard;
-  float alpha = smoothstep(0.5, 0.0, d) * vTwinkle;
-  vec3 col = vec3(0.85, 0.9, 1.0);
-  gl_FragColor = vec4(col, alpha * 0.7);
-}
-`;
-
-// 构建椭圆环几何体（LineSegments）
-// 三种环：垂直立环、水平平躺环、倾斜环，包裹黑洞
-function createRingGeometry(ringCount: number, segPerRing: number): THREE.BufferGeometry {
-  const geo = new THREE.BufferGeometry();
-  const vertCount = ringCount * segPerRing * 2;
-  const positions = new Float32Array(vertCount * 3);
-  const aT = new Float32Array(vertCount);
-  const aRingId = new Float32Array(vertCount);
-  const aTheta = new Float32Array(vertCount);
-  const aPhi = new Float32Array(vertCount);
-  const aRadius = new Float32Array(vertCount);
-  const aWidthRatio = new Float32Array(vertCount);
-  const aOrientation = new Float32Array(vertCount);
-
-  let idx = 0;
-  // 水平环：多层叠加，每层极小角度倾斜，形成厚实的盘
-  // 分 N 层，每层半径递增，phi 极小角度递进
-  const horizLayers = 14;  // 水平环层数
-  const horizPerLayer = 3; // 每层几个环（不同朝向）
-  const horizTotal = horizLayers * horizPerLayer;
-  const vertCount2 = ringCount - horizTotal;
-  let horizRing = 0;
-
-  // 先生成水平多层环
-  for (let layer = 0; layer < horizLayers; layer++) {
-    const layerT = layer / (horizLayers - 1);  // 0~1
-    const radius = 4.2 + layerT * 5.0;          // 从内到外 4.2~9.2
-    const widthRatio = 1.9 + Math.random() * 0.3;
-    // 极小角度倾斜：每层 phi 在 ±0.12 弧度内，方向交替
-    const basePhi = (layerT - 0.5) * 0.24;
-    for (let k = 0; k < horizPerLayer; k++) {
-      const theta = (horizRing / horizTotal) * Math.PI * 2 + Math.random() * 0.2;
-      // 极小角度微调，让同层不同环有微差
-      const phi = basePhi + (Math.random() - 0.5) * 0.05;
-      const ringId = horizRing * 0.1;
-      const orientation = 1;
-
-      for (let s = 0; s < segPerRing; s++) {
-        const t0 = s / segPerRing;
-        const t1 = (s + 1) / segPerRing;
-        positions[idx * 3] = 0; positions[idx * 3 + 1] = 0; positions[idx * 3 + 2] = 0;
-        aT[idx] = t0; aRingId[idx] = ringId; aTheta[idx] = theta;
-        aPhi[idx] = phi; aRadius[idx] = radius; aWidthRatio[idx] = widthRatio;
-        aOrientation[idx] = orientation;
-        idx++;
-        positions[idx * 3] = 0; positions[idx * 3 + 1] = 0; positions[idx * 3 + 2] = 0;
-        aT[idx] = t1; aRingId[idx] = ringId; aTheta[idx] = theta;
-        aPhi[idx] = phi; aRadius[idx] = radius; aWidthRatio[idx] = widthRatio;
-        aOrientation[idx] = orientation;
-        idx++;
+  /* ---------- 星空（方向采样，会被引力透镜自然弯折） ---------- */
+  vec3 starField(vec3 dir) {
+    vec3 col = vec3(0.0);
+    float th = 0.988 - uStars * 0.014;
+    for (int i = 0; i < 2; i++) {
+      float sc = 70.0 + float(i) * 120.0;
+      vec3 p = dir * sc;
+      vec3 ip = floor(p);
+      vec3 fp = fract(p) - 0.5;
+      float h = hash13(ip + float(i) * 11.7);
+      if (h > th) {
+        float d = length(fp);
+        float s = smoothstep(0.20, 0.0, d);
+        float tw = 0.55 + 0.45 * sin(uTime * 2.2 + h * 63.0) * (0.6 + uTreble * 0.8);
+        vec3 tint = mix(vec3(0.80, 0.88, 1.0), vec3(1.0, 0.92, 0.78), fract(h * 37.0));
+        col += tint * s * tw * 0.9;
       }
-      horizRing++;
     }
+    // 暗淡星云：频率压低，避免透镜后被"复制"成明显的同心等高线
+    float neb = fbm(dir * 1.5 + 5.0);
+    col += vec3(0.035, 0.055, 0.12) * pow(max(neb, 0.0), 3.0) * 0.55;
+    return col;
   }
 
-  // 再生成垂直立环（剩余配额）
-  for (let ring = 0; ring < vertCount2; ring++) {
-    const theta = (ring / Math.max(1, vertCount2)) * Math.PI * 2 + Math.random() * 0.15;
-    const radius = 3.8 + Math.random() * 6.0;
-    const widthRatio = 1.8 + Math.random() * 0.6;
-    const ringId = (horizTotal + ring) * 0.1;
-    const orientation = 0;
-    const phi = (Math.random() - 0.5) * 0.6;
+  /* ---------- 吸积盘发光 ---------- */
+  vec3 diskShade(vec3 rel, vec3 rayDir) {
+    vec3 n = uDiskNormal;
+    float hgt = dot(rel, n);
+    vec3 radial = rel - hgt * n;
+    float rr = length(radial);
+    if (rr < DISK_IN || rr > DISK_OUT) return vec3(0.0);
 
-    for (let s = 0; s < segPerRing; s++) {
-      const t0 = s / segPerRing;
-      const t1 = (s + 1) / segPerRing;
-      positions[idx * 3] = 0; positions[idx * 3 + 1] = 0; positions[idx * 3 + 2] = 0;
-      aT[idx] = t0; aRingId[idx] = ringId; aTheta[idx] = theta;
-      aPhi[idx] = phi; aRadius[idx] = radius; aWidthRatio[idx] = widthRatio;
-      aOrientation[idx] = orientation;
-      idx++;
-      positions[idx * 3] = 0; positions[idx * 3 + 1] = 0; positions[idx * 3 + 2] = 0;
-      aT[idx] = t1; aRingId[idx] = ringId; aTheta[idx] = theta;
-      aPhi[idx] = phi; aRadius[idx] = radius; aWidthRatio[idx] = widthRatio;
-      aOrientation[idx] = orientation;
-      idx++;
-    }
+    vec3 rdir = radial / max(rr, 1e-4);
+    float phi = atan(dot(rdir, uDiskE2), dot(rdir, uDiskE1));
+
+    // 开普勒角速度：内圈快、外圈慢 → 湍流被剪切成螺旋纹
+    float omega = 2.6 / pow(max(rr, 1.2), 1.5) * uSpin;
+    float ang = phi + uTime * omega;
+    vec2 cs = vec2(cos(ang), sin(ang));
+
+    // 两级噪声：粗团块 + 细纹，避免盘面糊成一块
+    float turb = fbm(vec3(cs * rr * 0.62, rr * 0.38 + uTime * 0.22));
+    float fine = fbm(vec3(cs * rr * 1.9, rr * 1.1 - uTime * 0.45));
+    // 相位里塞进强噪声，把规则同心条打散成不规则湍流带（否则像等高线）
+    float lanes = 0.60 + 0.40 * sin(rr * 6.5 + turb * 11.0 + fine * 4.0 - uTime * 2.2 * uSpin);
+
+    float t = clamp((rr - DISK_IN) / (DISK_OUT - DISK_IN), 0.0, 1.0);
+    float edge = smoothstep(0.0, 0.06, t) * (1.0 - smoothstep(0.55, 1.0, t));
+    float dens = edge * (0.18 + turb * 1.15) * (0.6 + fine * 0.9) * lanes;
+
+    // 相对论集束：物质朝观察者运动的侧面被强烈增亮（并偏蓝）
+    vec3 orb = cross(n, rdir);
+    float mu = dot(normalize(orb), -rayDir);
+    float beam = clamp(1.0 + 0.75 * mu, 0.25, 2.4);
+    dens *= pow(beam, 1.7);
+
+    // 温度梯度：内圈白热 → 中段橙 → 外缘暗红
+    vec3 hot = vec3(1.0, 0.97, 0.92);
+    vec3 warm = vec3(1.0, 0.66, 0.26);
+    vec3 cool = vec3(0.62, 0.20, 0.06);
+    vec3 col = mix(hot, warm, smoothstep(0.0, 0.40, t));
+    col = mix(col, cool, smoothstep(0.40, 1.0, t));
+    col = mix(col, vec3(0.78, 0.90, 1.0), clamp(mu, 0.0, 1.0) * 0.22);
+
+    return col * dens;
   }
 
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('aT', new THREE.BufferAttribute(aT, 1));
-  geo.setAttribute('aRingId', new THREE.BufferAttribute(aRingId, 1));
-  geo.setAttribute('aTheta', new THREE.BufferAttribute(aTheta, 1));
-  geo.setAttribute('aPhi', new THREE.BufferAttribute(aPhi, 1));
-  geo.setAttribute('aRadius', new THREE.BufferAttribute(aRadius, 1));
-  geo.setAttribute('aWidthRatio', new THREE.BufferAttribute(aWidthRatio, 1));
-  geo.setAttribute('aOrientation', new THREE.BufferAttribute(aOrientation, 1));
-  return geo;
-}
+  void main() {
+    // 屏幕坐标 → 世界空间光线
+    vec2 ndc = vUv * 2.0 - 1.0;
+    vec4 eye = uProjInv * vec4(ndc, 0.5, 1.0);
+    vec3 dirEye = normalize(eye.xyz / eye.w);
+    vec3 dir = normalize(mat3(uCamWorld) * dirEye);
+    vec3 ro = uCamPos;
+
+    // 以黑洞为中心的坐标系
+    vec3 q = ro - uBHPos;
+    vec3 v = dir;
+    vec3 hvec = cross(q, v);
+    float h2 = dot(hvec, hvec);
+
+    vec3 col = vec3(0.0);
+    float alpha = 0.0;
+    bool captured = false;
+
+    for (int i = 0; i < STEPS; i++) {
+      float r = length(q);
+      // 相机离黑洞约 30~40 单位，逃逸半径必须大于起始距离，否则光线来不及被弯折
+      if (r > 46.0) break;
+      if (r < RS * 1.02) { captured = true; break; }
+
+      // 远处步长大、近处步长小（保证靠近光子球时轨迹足够精细）
+      float dt = clamp(r * 0.075, 0.02, 0.45);
+      vec3 acc = -1.5 * h2 * q / max(pow(r, 5.0), 1e-5);
+      vec3 q2 = q + v * dt + 0.5 * acc * dt * dt;
+      float r2 = length(q2);
+      vec3 acc2 = -1.5 * h2 * q2 / max(pow(max(r2, 0.25), 5.0), 1e-5);
+      vec3 v2 = v + 0.5 * (acc + acc2) * dt;
+
+      // 盘面穿越：符号翻转即穿过一次，插值出交点后叠加发光
+      float s0 = dot(q, uDiskNormal);
+      float s1 = dot(q2, uDiskNormal);
+      if (s0 * s1 < 0.0) {
+        float f = s0 / (s0 - s1);
+        vec3 hit = mix(q, q2, f);
+        vec3 hitDir = normalize(mix(v, v2, f));
+        // 只有真正落在盘体半径内才算遮挡，否则会把盘平面延长线上的星空也压黑
+        vec3 hitRadial = hit - dot(hit, uDiskNormal) * uDiskNormal;
+        float hitR = length(hitRadial);
+        if (hitR > DISK_IN && hitR < DISK_OUT) {
+          float gain = uGlow * (1.5 + uBass * 2.0) * max(uIntake, 0.0);
+          col += diskShade(hit, hitDir) * gain * (1.0 - alpha);
+          alpha = min(1.0, alpha + 0.55);
+        }
+      }
+
+      q = q2;
+      v = v2;
+      if (alpha > 0.97) break;
+    }
+
+    // 逃逸的光线才能看到星空（被吞掉的方向 → 纯黑，即黑洞阴影）
+    if (!captured) {
+      col += starField(normalize(v)) * (1.0 - alpha);
+    }
+
+    gl_FragColor = vec4(col, 1.0);
+  }
+`;
 
 export function initVizBlackHole(): void {
   disposeVizBlackHole();
   group = new THREE.Group();
-  const qa = currentVizQualityAdapt();
-  const seg = Math.max(16, Math.floor(64 * qa.segmentsMul));
 
-  // 1. 事件视界（纯黑球）
-  const horizonGeo = new THREE.SphereGeometry(3.2, seg, seg);
-  const horizonMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
-  horizon = new THREE.Mesh(horizonGeo, horizonMat);
-  group.add(horizon);
+  const steps = STEP_BY_QUALITY[getQuality()] ?? 88;
+  uniforms.uGlow.value = VIZ_BH_PARAMS.glow;
+  uniforms.uSpin.value = VIZ_BH_PARAMS.spin;
+  uniforms.uIntake.value = VIZ_BH_PARAMS.intake;
+  uniforms.uStars.value = VIZ_BH_PARAMS.particles;
 
-  // 2. 无数完整椭圆环（包裹黑洞）
-  const ringCount = Math.max(40, Math.floor(MAX_RINGS * qa.particlesMul));
-  const ringGeo = createRingGeometry(ringCount, SEG_PER_RING);
-  commonUniforms.uGlow.value = VIZ_BH_PARAMS.glow;
-  commonUniforms.uSpin.value = VIZ_BH_PARAMS.spin;
-  commonUniforms.uIntake.value = VIZ_BH_PARAMS.intake;
-  lineMat = new THREE.ShaderMaterial({
-    uniforms: commonUniforms,
-    vertexShader: ringVertexShader,
-    fragmentShader: ringFragmentShader,
-    transparent: true,
+  mat = new THREE.ShaderMaterial({
+    uniforms,
+    defines: { STEPS: String(steps) },
+    vertexShader: VERT,
+    fragmentShader: FRAG,
+    depthTest: false,
     depthWrite: false,
-    blending: THREE.AdditiveBlending,
+    transparent: false,
   });
-  energyLines = new THREE.LineSegments(ringGeo, lineMat);
-  group.add(energyLines);
 
-  // 3. 远处星空（左右两侧小星点）
-  starCount = Math.floor(MAX_STARS * qa.particlesMul);
-  starGeo = new THREE.BufferGeometry();
-  const starPositions = new Float32Array(starCount * 3);
-  const seeds = new Float32Array(starCount);
-  const sides = new Float32Array(starCount);
-  const ys = new Float32Array(starCount);
-  const zs = new Float32Array(starCount);
-  const sizes = new Float32Array(starCount);
-  for (let i = 0; i < starCount; i++) {
-    seeds[i] = Math.random();
-    sides[i] = Math.random() < 0.5 ? -1 : 1;
-    ys[i] = (Math.random() - 0.5) * 20;
-    zs[i] = (Math.random() - 0.5) * 30 - 5;
-    sizes[i] = 0.5 + Math.random() * 1.5;
-    starPositions[i * 3] = 0;
-    starPositions[i * 3 + 1] = 0;
-    starPositions[i * 3 + 2] = 0;
-  }
-  starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
-  starGeo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 1));
-  starGeo.setAttribute('aSide', new THREE.BufferAttribute(sides, 1));
-  starGeo.setAttribute('aY', new THREE.BufferAttribute(ys, 1));
-  starGeo.setAttribute('aZ', new THREE.BufferAttribute(zs, 1));
-  starGeo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
-  starMat = new THREE.ShaderMaterial({
-    uniforms: {
-      uTime: { value: 0 },
-      uTreble: { value: 0 },
-      uPixelRatio: { value: window.devicePixelRatio },
-    },
-    vertexShader: starVertexShader,
-    fragmentShader: starFragmentShader,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
-  stars = new THREE.Points(starGeo, starMat);
-  stars.geometry.setDrawRange(0, Math.floor(starCount * VIZ_BH_PARAMS.particles));
-  group.add(stars);
+  quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat);
+  quad.frustumCulled = false;
+  quad.renderOrder = -1000;
+  group.add(quad);
 
-  group.position.set(0, 8, 0);
+  group.position.copy(BH_POS);
   scene.add(group);
 }
 
 export function updateVizBlackHole(now: number, _dt: number, data: {
   subBass: number; bass: number; mid: number; highMid: number; brilliance: number;
 }): void {
-  const bass = data.subBass * 0.7 + data.bass * 0.5;
-  const treble = data.brilliance;
   const time = now * 0.001;
+  uniforms.uTime.value = time;
+  uniforms.uBass.value = data.subBass * 0.7 + data.bass * 0.55;
+  uniforms.uTreble.value = data.brilliance;
 
-  commonUniforms.uTime.value = time;
-  commonUniforms.uBass.value = bass;
-  commonUniforms.uTreble.value = treble;
-
-  if (stars?.material) {
-    (stars.material as THREE.ShaderMaterial).uniforms.uTime.value = time;
-    (stars.material as THREE.ShaderMaterial).uniforms.uTreble.value = treble;
-  }
-
-  if (group) {
-    group.rotation.y = now * 0.00008;
-    const pulse = 1.0 + bass * 0.04;
-    group.scale.setScalar(pulse);
-  }
+  // 相机矩阵：把当前轨道相机喂给光线步进（相机绕行时黑洞视差是真实的）
+  camera.updateMatrixWorld();
+  uniforms.uCamPos.value.copy(camera.position);
+  uniforms.uCamWorld.value.copy(camera.matrixWorld);
+  uniforms.uProjInv.value.copy(camera.projectionMatrixInverse);
 }
 
 export function setBlackHoleParam(key: keyof BlackHoleParams, value: number): void {
   VIZ_BH_PARAMS[key] = value;
-  if (key === 'glow') {
-    commonUniforms.uGlow.value = value;
-  } else if (key === 'spin') {
-    commonUniforms.uSpin.value = value;
-  } else if (key === 'intake') {
-    commonUniforms.uIntake.value = value;
-  } else if (key === 'particles') {
-    if (stars) stars.geometry.setDrawRange(0, Math.floor(starCount * value));
-  }
+  if (key === 'glow') uniforms.uGlow.value = value;
+  else if (key === 'spin') uniforms.uSpin.value = value;
+  else if (key === 'intake') uniforms.uIntake.value = value;
+  else if (key === 'particles') uniforms.uStars.value = value;
 }
 
 export function applyThemeToVizBlackHole(): void {
-  // 黑洞保持金橙色调，不使用主题颜色
+  // 黑洞保持自身的黑体金橙配色，不跟随主题
 }
 
 export function disposeVizBlackHole(): void {
   if (group) {
     scene.remove(group);
-    group.traverse(obj => {
-      if (obj instanceof THREE.Mesh) {
-        obj.geometry.dispose();
-        (obj.material as THREE.Material).dispose();
-      }
-      if (obj instanceof THREE.LineSegments) {
-        obj.geometry.dispose();
-        (obj.material as THREE.Material).dispose();
-      }
-      if (obj instanceof THREE.Points) {
-        obj.geometry.dispose();
-        (obj.material as THREE.Material).dispose();
-      }
+    group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) obj.geometry.dispose();
     });
     group = null;
-    lineMat = null;
-    starMat = null;
-    horizon = null;
-    energyLines = null;
-    stars = null;
-    starGeo = null;
-    starCount = 0;
   }
+  if (mat) {
+    mat.dispose();
+    mat = null;
+  }
+  quad = null;
 }
