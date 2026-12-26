@@ -78,6 +78,7 @@ function createWindow() {
         // 嵌入成功后显示，并铺满屏幕
         mainWindow.show();
         mainWindow.setBounds({ x: 0, y: 0, width, height });
+        console.log('[wallpaper] embedded OK');
       } catch (err) {
         console.error('[wallpaper] embed failed, fallback to fullscreen:', err.message);
         // 降级：普通全屏置底

@@ -383,15 +383,20 @@ const desktop = (window as unknown as {
     isWallpaperMode: boolean;
     onSetTheme: (cb: (id: string) => void) => void;
     onTriggerBreath: (cb: () => void) => void;
+    onWallpaperActive?: (cb: () => void) => void;
   };
 }).atomicDesktop;
 
-if (desktop?.isWallpaperMode) {
-  // 壁纸模式：隐藏所有 UI 覆盖层，只保留 3D 场景和闪屏特效
+/** 壁纸模式：隐藏所有 UI 覆盖层，只保留 3D 场景和闪屏特效 */
+function hideAllUI(): void {
   ['hud-top', 'dock', 'swatches', 'side-panel'].forEach((id) => {
     document.getElementById(id)?.style.setProperty('display', 'none');
   });
 }
+
+if (desktop?.isWallpaperMode) hideAllUI();
+// 运行时（右键"应用为动态壁纸"）嵌入成功后同样隐藏 UI
+desktop?.onWallpaperActive?.(hideAllUI);
 
 if (desktop?.onSetTheme) {
   desktop.onSetTheme((id: string) => {

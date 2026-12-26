@@ -21,8 +21,9 @@ const EMBED_PS = `
 $ErrorActionPreference = 'Stop'
 Add-Type @"
 using System;
-using System.Runtime.InteropServices;
+using System.Text;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 public class Win32 {
   public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
   [DllImport("user32.dll", SetLastError=true, CharSet=CharSet.Unicode)]
@@ -30,59 +31,79 @@ public class Win32 {
   [DllImport("user32.dll", SetLastError=true, CharSet=CharSet.Unicode)]
   public static extern IntPtr FindWindowExW(IntPtr parent, IntPtr childAfter, string className, string windowName);
   [DllImport("user32.dll", SetLastError=true)]
-  public static extern IntPtr SendMessageW(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+  public static extern IntPtr SendMessageTimeoutW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);
   [DllImport("user32.dll", SetLastError=true)]
-  public static extern IntPtr SetParent(IntPtr hWndChild, IntPtr hWndNewParent);
+  public static extern IntPtr SetParent(IntPtr child, IntPtr parent);
   [DllImport("user32.dll", SetLastError=true)]
-  public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+  public static extern IntPtr GetParent(IntPtr child);
+  [DllImport("user32.dll", SetLastError=true)]
+  public static extern int GetWindowLongW(IntPtr h, int index);
+  [DllImport("user32.dll", SetLastError=true)]
+  public static extern int SetWindowLongW(IntPtr h, int index, int value);
+  [DllImport("user32.dll", SetLastError=true)]
+  public static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lParam);
   [DllImport("user32.dll", SetLastError=true, CharSet=CharSet.Unicode)]
-  public static extern int GetClassNameW(IntPtr hWnd, System.Text.StringBuilder lpClassName, int nMaxCount);
-  public static string GetCls(IntPtr h) {
-    var sb = new System.Text.StringBuilder(256);
+  public static extern int GetClassNameW(IntPtr h, StringBuilder sb, int n);
+  [DllImport("user32.dll", SetLastError=true)]
+  public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+  public static string Cls(IntPtr h) {
+    var sb = new StringBuilder(256);
     GetClassNameW(h, sb, 256);
     return sb.ToString();
   }
 }
 "@
-$target = [IntPtr][Int64]"$env:TARGET_HWND"
-$progman = [Win32]::FindWindowW("Progman", $null)
+
+# NOTE: in PowerShell 5, passing $null to a .NET string parameter becomes "" (empty),
+# which makes FindWindow look for an empty *title*. Must pass [NullString]::Value instead.
+$target = [IntPtr][Int64]$env:TARGET_HWND
+$progman = [Win32]::FindWindowW("Progman", [NullString]::Value)
 if ($progman -eq [IntPtr]::Zero) { throw "Progman not found" }
-# 0x052C = 让 Progman 在图标层后插入新的壁纸层 WorkerW
-[Win32]::SendMessageW($progman, 0x052C, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
-# 先尝试直接从 Progman 找 SHELLDLL_DefView
-$defView = [Win32]::FindWindowExW($progman, [IntPtr]::Zero, "SHELLDLL_DefView", $null)
-# 某些 Windows 版本 DefView 不在 Progman 下，枚举所有顶层窗口找
-if ($defView -eq [IntPtr]::Zero) {
-  $found = [IntPtr]::Zero
-  $proc = [Win32+EnumWindowsProc]{
+
+# Ask Progman to create/promote the wallpaper WorkerW layer (0x052C).
+$res = [IntPtr]::Zero
+[Win32]::SendMessageTimeoutW($progman, 0x052C, [IntPtr]::Zero, [IntPtr]::Zero, 0, 1000, [ref]$res) | Out-Null
+Start-Sleep -Milliseconds 350
+
+$worker = [IntPtr]::Zero
+
+# Win11: WorkerW can be a direct child of Progman.
+$worker = [Win32]::FindWindowExW($progman, [IntPtr]::Zero, "WorkerW", [NullString]::Value)
+
+# Classic: WorkerW is the top-level window right after the one hosting SHELLDLL_DefView.
+if ($worker -eq [IntPtr]::Zero) {
+  $script:found = [IntPtr]::Zero
+  $cb = [Win32+EnumWindowsProc]{
     param($h, $l)
-    $cls = [Win32]::GetCls($h)
-    if ($cls -eq "SHELLDLL_DefView") { $script:found = $h; return $false }
+    $def = [Win32]::FindWindowExW($h, [IntPtr]::Zero, "SHELLDLL_DefView", [NullString]::Value)
+    if ($def -ne [IntPtr]::Zero) {
+      $w = [Win32]::FindWindowExW([IntPtr]::Zero, $h, "WorkerW", [NullString]::Value)
+      if ($w -ne [IntPtr]::Zero) { $script:found = $w; return $false }
+    }
     return $true
   }
-  [Win32]::EnumWindows($proc, [IntPtr]::Zero) | Out-Null
-  $defView = $found
+  [Win32]::EnumWindows($cb, [IntPtr]::Zero) | Out-Null
+  $worker = $script:found
 }
-if ($defView -eq [IntPtr]::Zero) { throw "SHELLDLL_DefView not found" }
-# 找 DefView 后面的 WorkerW（用 FindWindowEx 枚举兄弟窗口）
-$workerW = [Win32]::FindWindowExW([IntPtr]::Zero, $defView, "WorkerW", $null)
-# 仍找不到则枚举所有 WorkerW
-if ($workerW -eq [IntPtr]::Zero) {
-  $candidates = New-Object System.Collections.Generic.List[object]
-  $proc2 = [Win32+EnumWindowsProc]{
-    param($h, $l)
-    $cls = [Win32]::GetCls($h)
-    if ($cls -eq "WorkerW") { $script:candidates.Add($h) | Out-Null }
-    return $true
-  }
-  [Win32]::EnumWindows($proc2, [IntPtr]::Zero) | Out-Null
-  if ($candidates.Count -gt 0) { $workerW = $candidates[0] }
+
+# Last resort: paint directly inside Progman.
+if ($worker -eq [IntPtr]::Zero) { $worker = $progman }
+
+# A top-level popup window cannot become a child directly (SetParent silently fails).
+# Strip POPUP/CAPTION/THICKFRAME/SYSMENU and add WS_CHILD first.
+$style = [Win32]::GetWindowLongW($target, -16)
+$dropMask = 0x80000000 -bor 0x00C00000 -bor 0x00040000 -bor 0x00080000 -bor 0x00010000 -bor 0x00020000
+$newStyle = ($style -band (-bnot $dropMask)) -bor 0x40000000 -bor 0x10000000
+[Win32]::SetWindowLongW($target, -16, $newStyle) | Out-Null
+
+[Win32]::SetParent($target, $worker) | Out-Null
+# SetParent returns the *previous* parent (0 for a top-level window), so verify via GetParent.
+$now = [Win32]::GetParent($target)
+if ($now -ne $worker) {
+  throw ("SetParent failed: target parent=" + $now + " expected=" + $worker)
 }
-if ($workerW -eq [IntPtr]::Zero) { throw "WorkerW not found" }
-$result = [Win32]::SetParent($target, $workerW)
-if ($result -eq [IntPtr]::Zero) {
-  throw "SetParent failed: " + [System.Runtime.InteropServices.Marshal]::GetLastWin32Error()
-}
+# SWP_NOSIZE|SWP_NOMOVE|SWP_NOACTIVATE|SWP_FRAMECHANGED|SWP_SHOWWINDOW
+[Win32]::SetWindowPos($target, [IntPtr]::Zero, 0, 0, 0, 0, 0x0003 -bor 0x0010 -bor 0x0020 -bor 0x0040) | Out-Null
 Write-Output "OK"
 `;
 
