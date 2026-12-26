@@ -11,10 +11,10 @@
     #scene-root { position: fixed; inset: 0; z-index: 1; }
     #scene-root canvas { display: block; width: 100%; height: 100%; }
 
-    /* 释放原子吐息时的全屏闪白 */
+    /* 释放原子吐息时的短暂电光闪（低强度，只做提示，不糊屏） */
     #flash-overlay {
       position: fixed; inset: 0; z-index: 50;
-      background: rgba(160, 225, 255, 0.9);
+      background: rgba(160, 225, 255, 0.75);
       pointer-events: none; opacity: 0;
     }
 
@@ -322,7 +322,7 @@
       <select id="tune-viz" style="width:100%;background:rgba(10,18,30,0.8);color:#cfe8f5;border:1px solid rgba(255,255,255,0.1);padding:4px;border-radius:4px;">
         <option value="pillars" selected>柱状阵列（默认）</option>
         <option value="sphere">呼吸球</option>
-        <option value="ring">频谱光环</option>
+        <option value="ring">扬声器振膜</option>
         <option value="particles">粒子云</option>
         <option value="blackhole">黑洞（星际穿越）</option>
         <option value="saturn">土星（行星+环带）</option>
@@ -330,7 +330,7 @@
         <option value="tesseract">四维空间</option>
         <option value="tron">光轮隧道</option>
         <option value="fireworks">烟花夜空</option>
-        <option value="brick">掌机赛车</option>
+        <option value="brick">光砖矩阵</option>
         <option value="armillary">浑天仪</option>
         <option value="stage">舞台灯光秀</option>
         <option value="underwater">海底场景</option>
@@ -543,7 +543,7 @@
     </div>
 
     <div class="tune-row" data-viz="brick" style="display:none;border-top:1px solid rgba(255,255,255,0.1);padding-top:8px;margin-top:4px;">
-      <div class="tune-row-head"><label style="color:#8fae5c;">● 掌机赛车参数</label></div>
+      <div class="tune-row-head"><label style="color:#8fae5c;">● 光砖矩阵参数</label></div>
     </div>
     <div class="tune-row" data-viz="brick" style="display:none;">
       <div class="tune-row-head"><label>速度</label><span class="tune-val" id="val-brick-speed">1.00</span></div>
@@ -554,7 +554,7 @@
       <input type="range" id="tune-brick-glow" min="0.2" max="2" step="0.05" value="1.0" />
     </div>
     <div class="tune-row" data-viz="brick" style="display:none;">
-      <div class="tune-row-head"><label>屏幕大小</label><span class="tune-val" id="val-brick-scale">1.00</span></div>
+      <div class="tune-row-head"><label>方块大小</label><span class="tune-val" id="val-brick-scale">1.00</span></div>
       <input type="range" id="tune-brick-scale" min="0.6" max="1.4" step="0.05" value="1.0" />
     </div>
 

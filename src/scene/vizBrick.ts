@@ -1,9 +1,19 @@
 /**
- * vizBrick.ts — Brick Game（俄罗斯方块机）LED 点阵风格
- * 音频反应：全屏小方块随机闪烁，跟随音频节奏
+ * vizBrick.ts — 光砖矩阵（全屏发光小方块 · 音频联动）
  *
- * 使用 Canvas 2D 绘制 + MeshBasicMaterial 纹理，避免 ShaderMaterial 被
- * ACES 色调映射 + Bloom 后处理管线压成黑色。
+ * 从原来的"掌机赛车 LED 点阵"改成了铺满屏幕的发光立方体矩阵：
+ *
+ * 1. 铺满画面：按相机 FOV + 窗口比例自动算列数，方块墙始终刚好填满可视范围
+ * 2. 频谱映射：横向从左到右 = 低频 → 高频，每列方块的厚度 / 亮度跟着对应频段跳
+ * 3. 鼓点冲击波：低频起音时从中心扩散一圈径向波，扫过的方块被点爆并染上涟漪色
+ * 4. 扫描线：一条缓慢下扫的亮线，静音时也有运动感
+ * 5. 双层景深：前排方块最亮，后排更暗更大，拉开前后层次
+ * 6. 所有方块用 InstancedMesh 一次性绘制，每帧只写实例矩阵和实例颜色
+ *
+ * 调参（沿用旧的三项）：
+ * - speed: 波动 / 扫描线速度
+ * - glow: 整体亮度
+ * - scale: 方块尺寸（改变时重建）
  */
 import * as THREE from 'three';
 import { scene, camera, dynamicsState } from './sceneSetup.js';
@@ -21,322 +31,287 @@ export const VIZ_BRICK_PARAMS: BrickParams = {
   scale: 1.0,
 };
 
-// ── 网格常量 ──
-const COLS = 14;
-const ROWS = 22;
+/** 行数（列数按窗口比例自动算） */
+const ROWS = 15;
+/** 景深层数 */
+const LAYERS = 2;
+/** 方块墙到相机的距离（放远一点，透视更干净） */
+const CAM_DIST = 4.0;
+/** 方块占格子的比例（留出间隙） */
+const CUBE_FILL = 0.56;
 
-// ── Canvas 纹理分辨率 ──
-const CELL = 16;
-const TEX_W = COLS * CELL;
-const TEX_H = ROWS * CELL;
+let group: THREE.Group | null = null;
+let inst: THREE.InstancedMesh | null = null;
+let boxGeo: THREE.BoxGeometry | null = null;
+let cubeMat: THREE.MeshBasicMaterial | null = null;
 
-// ── 场景节点 ──
-let hudGroup: THREE.Group | null = null;
-let gridMesh: THREE.Mesh | null = null;
-let canvas: HTMLCanvasElement | null = null;
-let ctx: CanvasRenderingContext2D | null = null;
-let texture: THREE.CanvasTexture | null = null;
+let cols = 21;
+let total = 0;
+/** 单个方块边长（重建时写入） */
+let cubeSize = 0.1;
 
-// ── 每个格子的闪烁状态 ─
-// gridState[row][col] = 当前亮度 0~1
-let gridState: number[][] = [];
+/* ---------- 每个实例的静态数据 ---------- */
+let px = new Float32Array(0);
+let py = new Float32Array(0);
+let pz = new Float32Array(0);
+let colFrac = new Float32Array(0); // 0=左（低频） 1=右（高频）
+let layerIdx = new Uint8Array(0);
+let rand = new Float32Array(0);
 
-// ── 音频状态 ──
+const dummy = new THREE.Object3D();
+const tmpColor = new THREE.Color();
+const cWarm = new THREE.Color();
+const cCool = new THREE.Color();
+const cHot = new THREE.Color();
+
+/* ---------- 音频 / 节奏状态 ---------- */
 let prevBass = 0;
-let prevHighMid = 0;
-let prevMid = 0;
-let beatClock = 0;
-let frameCount = 0;
+let waveStart = -99999;
+let waveStrength = 0;
 
-// ── 动态颜色（从主题读取，避免颜色成摆设）──
-let R_BG = 30, G_BG = 42, B_BG = 25;
-let R_OFF = 45, G_OFF = 62, B_OFF = 35;
-let R_ON = 120, G_ON = 220, B_ON = 100;
-let R_HIT = 180, G_HIT = 255, B_HIT = 150;
-
-/** 从当前主题计算 LED 颜色 */
-function updateColorsFromTheme() {
-  const theme = currentTheme();
-  // 背景色：主题基色 * 0.2（暗）
-  const bg = theme.uBaseColor1;
-  R_BG = Math.round(bg.r * 80 + 15);
-  G_BG = Math.round(bg.g * 80 + 15);
-  B_BG = Math.round(bg.b * 80 + 15);
-
-  // 关闭像素：主题冷边缘色 * 0.4
-  const off = theme.uCoolEdge;
-  R_OFF = Math.round(off.r * 120 + 30);
-  G_OFF = Math.round(off.g * 120 + 30);
-  B_OFF = Math.round(off.b * 120 + 30);
-
-  // 点亮像素：主题冷核心色 * 0.85（亮度高）
-  const on = theme.uCoolCore;
-  R_ON = Math.round(on.r * 220 + 50);
-  G_ON = Math.round(on.g * 220 + 50);
-  B_ON = Math.round(on.b * 220 + 50);
-
-  // 高亮：主题涟漪色 * 1.0（最亮）
-  const hit = theme.uRippleColor;
-  R_HIT = Math.round(hit.r * 255);
-  G_HIT = Math.round(hit.g * 255);
-  B_HIT = Math.round(hit.b * 255);
+/** 把主题色提饱和，避免整面墙糊成白色 */
+const hslTmp = { h: 0, s: 0, l: 0 };
+function punch(c: THREE.Color): void {
+  c.getHSL(hslTmp);
+  c.setHSL(hslTmp.h, Math.min(1, hslTmp.s * 0.7 + 0.6), Math.min(0.5, hslTmp.l * 0.8 + 0.1));
 }
 
-// =================================================================
-//  初始化格子状态
-// =================================================================
-function initGridState() {
-  gridState = [];
-  for (let r = 0; r < ROWS; r++) {
-    gridState[r] = [];
-    for (let c = 0; c < COLS; c++) {
-      gridState[r][c] = Math.random() * 0.3; // 初始随机微亮
-    }
-  }
+let resizeHandler: (() => void) | null = null;
+
+/** 取当前窗口可视尺寸（用于铺满屏幕） */
+function viewSize(): { w: number; h: number } {
+  const fov = (camera.fov * Math.PI) / 180;
+  const h = 2 * CAM_DIST * Math.tan(fov / 2);
+  const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+  return { w: h * aspect, h };
 }
 
-// =================================================================
-//  绘制函数
-// =================================================================
-
-/** 每帧重绘整个 LED 屏幕 */
-function drawLED(bass: number, mid: number, highMid: number) {
-  if (!ctx || !canvas) return;
-
-  const bassBoost = bass * VIZ_BRICK_PARAMS.glow;
-  const midBoost = mid * VIZ_BRICK_PARAMS.glow;
-  const hiBoost = highMid * VIZ_BRICK_PARAMS.glow;
-
-  for (let row = 0; row < ROWS; row++) {
-    for (let col = 0; col < COLS; col++) {
-      const x = col * CELL;
-      const y = row * CELL;
-      const inset = 1;
-
-      let brightness = gridState[row][col];
-
-      // 根据亮度混合颜色
-      let r = R_BG + (R_OFF - R_BG) * brightness;
-      let g = G_BG + (G_OFF - G_BG) * brightness;
-      let b = B_BG + (B_OFF - B_BG) * brightness;
-
-      // 点亮效果
-      if (brightness > 0.5) {
-        const t = (brightness - 0.5) * 2; // 0~1
-        r = r + (R_ON - r) * t;
-        g = g + (G_ON - g) * t;
-        b = b + (B_ON - b) * t;
-      }
-
-      // 高亮效果（鼓点）
-      if (brightness > 0.85) {
-        const t = (brightness - 0.85) / 0.15;
-        r = r + (R_HIT - r) * t;
-        g = g + (G_HIT - g) * t;
-        b = b + (B_HIT - b) * t;
-      }
-
-      // 限制最大亮度，避免过度 bloom
-      const maxVal = 200;
-      r = Math.min(r, maxVal);
-      g = Math.min(g, maxVal);
-      b = Math.min(b, maxVal);
-
-      ctx.fillStyle = `rgb(${Math.round(r)},${Math.round(g)},${Math.round(b)})`;
-      ctx.fillRect(x + inset, y + inset, CELL - inset * 2, CELL - inset * 2);
-    }
-  }
-
-  if (texture) texture.needsUpdate = true;
-}
-
-// =================================================================
-//  更新格子状态（音频驱动）
-// =================================================================
-function updateGridState(bass: number, mid: number, highMid: number, dtSec: number) {
-  const bassDelta = bass - prevBass;
-  const hiDelta = highMid - prevHighMid;
-  prevBass = bass;
-  prevMid = mid;
-  prevHighMid = highMid;
-
-  // ─ 鼓点：大面积随机点亮 ─
-  beatClock -= dtSec;
-  if (bassDelta > 0.12 && beatClock <= 0) {
-    const count = Math.floor(8 + bass * 30);
-    for (let i = 0; i < count; i++) {
-      const r = Math.floor(Math.random() * ROWS);
-      const c = Math.floor(Math.random() * COLS);
-      gridState[r][c] = 0.7 + Math.random() * 0.3;
-    }
-    beatClock = 0.15;
-  }
-
-  // ─ 高频瞬态：零星高亮点 ──
-  if (hiDelta > 0.08) {
-    const count = Math.floor(3 + highMid * 15);
-    for (let i = 0; i < count; i++) {
-      const r = Math.floor(Math.random() * ROWS);
-      const c = Math.floor(Math.random() * COLS);
-      gridState[r][c] = 0.85 + Math.random() * 0.15;
-    }
-  }
-
-  // ── 中频：随机中等亮度 ──
-  if (mid > 0.3) {
-    const count = Math.floor(mid * 10);
-    for (let i = 0; i < count; i++) {
-      const r = Math.floor(Math.random() * ROWS);
-      const c = Math.floor(Math.random() * COLS);
-      gridState[r][c] = Math.max(gridState[r][c], 0.3 + mid * 0.4);
-    }
-  }
-
-  // ── bass 持续：底部行更活跃 ──
-  if (bass > 0.2) {
-    const bottomRows = Math.floor(bass * 6);
-    for (let i = 0; i < bottomRows; i++) {
-      const row = ROWS - 1 - i;
-      for (let c = 0; c < COLS; c++) {
-        if (Math.random() < bass * 0.3) {
-          gridState[row][c] = Math.max(gridState[row][c], 0.4 + bass * 0.3);
-        }
-      }
-    }
-  }
-
-  // ── 衰减：所有格子逐渐变暗 ──
-  const decay = 1 - dtSec * (1.5 + bass * 2);
-  for (let r = 0; r < ROWS; r++) {
-    for (let c = 0; c < COLS; c++) {
-      gridState[r][c] *= Math.max(0, decay);
-      // 保持最低微亮
-      if (gridState[r][c] < 0.05) {
-        gridState[r][c] = 0.05 + Math.random() * 0.1;
-      }
-    }
-  }
-}
-
-// =================================================================
-//  init
-// =================================================================
+/* ============================================================
+ * 初始化
+ * ============================================================ */
 export function initVizBrick(): void {
   disposeVizBrick();
 
-  // 从主题计算颜色
-  updateColorsFromTheme();
+  const scale = VIZ_BRICK_PARAMS.scale;
+  const { w, h } = viewSize();
+  cols = Math.max(8, Math.round(ROWS * (w / h)));
+  total = cols * ROWS * LAYERS;
 
-  canvas = document.createElement('canvas');
-  canvas.width = TEX_W;
-  canvas.height = TEX_H;
-  ctx = canvas.getContext('2d')!;
+  // 格子尺寸
+  const cell = (h / ROWS) * scale;
+  const cube = cell * CUBE_FILL;
+  // 让整面墙刚好填满屏幕，并留一点溢出避免边缘露空
+  const startX = -((cols - 1) * cell) / 2;
+  const startY = -((ROWS - 1) * cell) / 2;
 
-  texture = new THREE.CanvasTexture(canvas);
-  texture.minFilter = THREE.NearestFilter;
-  texture.magFilter = THREE.NearestFilter;
+  px = new Float32Array(total);
+  py = new Float32Array(total);
+  pz = new Float32Array(total);
+  colFrac = new Float32Array(total);
+  layerIdx = new Uint8Array(total);
+  rand = new Float32Array(total);
 
-  if (!scene.children.includes(camera)) {
-    scene.add(camera);
+  let i = 0;
+  for (let l = 0; l < LAYERS; l++) {
+    const z = -CAM_DIST - l * 0.85;
+    const layerScale = 1 + l * 0.28; // 后排铺得更开
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < cols; c++) {
+        px[i] = (startX + c * cell) * layerScale;
+        py[i] = (startY + r * cell) * layerScale;
+        pz[i] = z;
+        colFrac[i] = cols > 1 ? c / (cols - 1) : 0.5;
+        layerIdx[i] = l;
+        rand[i] = Math.random();
+        i++;
+      }
+    }
   }
 
-  hudGroup = new THREE.Group();
-  camera.add(hudGroup);
+  boxGeo = new THREE.BoxGeometry(1, 1, 1);
+  cubeMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    toneMapped: false,
+    fog: false,
+  });
+  inst = new THREE.InstancedMesh(boxGeo, cubeMat, total);
+  inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  inst.frustumCulled = false;
+  // 初始颜色先填一遍，创建 instanceColor 缓冲
+  for (let k = 0; k < total; k++) inst.setColorAt(k, tmpColor.setRGB(0, 0, 0));
+  if (inst.instanceColor) inst.instanceColor.setUsage(THREE.DynamicDrawUsage);
 
-  const w = 0.62 * VIZ_BRICK_PARAMS.scale;
-  const h = w * (ROWS / COLS) * 1.05;
+  group = new THREE.Group();
+  group.add(inst);
 
-  // 掌机外壳
-  const bezelMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(w * 1.16, h * 1.1),
-    new THREE.MeshBasicMaterial({ color: 0x0a0a0f }),
-  );
-  bezelMesh.position.set(0.62, -0.05, -1.65);
-  hudGroup.add(bezelMesh);
+  // 深色背板：把场景挡在后面，让方块墙真正"铺满全屏"
+  const backMat = new THREE.MeshBasicMaterial({
+    color: 0x03060a,
+    transparent: true,
+    opacity: 0.94,
+    depthWrite: false,
+    fog: false,
+  });
+  const backdrop = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), backMat);
+  backdrop.position.z = -CAM_DIST - 1.7;
+  backdrop.scale.set(w * 2.6, h * 2.6, 1);
+  backdrop.renderOrder = -1;
+  group.add(backdrop);
 
-  // LED 屏幕
-  gridMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(w, h),
-    new THREE.MeshBasicMaterial({
-      map: texture,
-      side: THREE.DoubleSide,
-    }),
-  );
-  gridMesh.position.set(0.62, -0.05, -1.64);
-  hudGroup.add(gridMesh);
+  camera.add(group);
+  if (!scene.children.includes(camera)) scene.add(camera);
 
-  initGridState();
   prevBass = 0;
-  prevHighMid = 0;
-  prevMid = 0;
-  beatClock = 0;
-  frameCount = 0;
+  waveStart = -99999;
+  waveStrength = 0;
 
-  // 初始绘制
-  drawLED(0, 0, 0);
+  // 记录方块尺寸给每帧用，并先画一帧静态画面
+  cubeSize = cube;
+  updateVizBrick(performance.now(), 16, {
+    subBass: 0, bass: 0, mid: 0, highMid: 0, brilliance: 0,
+  });
+
+  // 窗口尺寸变化时重建，保证始终铺满
+  resizeHandler = () => {
+    window.requestAnimationFrame(() => initVizBrick());
+  };
+  window.addEventListener('resize', resizeHandler);
 }
 
-// =================================================================
-//  update
-// =================================================================
+/* ============================================================
+ * 每帧更新
+ * ============================================================ */
 export function updateVizBrick(
   now: number,
-  dt: number,
-  data: { subBass: number; bass: number; mid: number; highMid: number; brilliance: number }
+  _dt: number,
+  data: { subBass: number; bass: number; mid: number; highMid: number; brilliance: number },
 ): void {
-  if (!gridMesh) return;
-  const dtSec = Math.min(0.05, dt / 1000);
+  if (!inst) return;
 
+  const speed = VIZ_BRICK_PARAMS.speed;
+  const glow = VIZ_BRICK_PARAMS.glow;
+  const theme = currentTheme();
+  // 提饱和：主题色本身偏灰，直接铺满会糊成白墙
+  cWarm.copy(theme.uWarmCore);
+  cCool.copy(theme.uCoolCore);
+  cHot.copy(theme.uRippleColor);
+  punch(cWarm);
+  punch(cCool);
+  punch(cHot);
+
+  // 五个频段：低 → 高
+  const bands = [data.subBass, data.bass, data.mid, data.highMid, data.brilliance];
   const bass = data.subBass + data.bass;
-  const mid = data.mid;
-  const highMid = data.highMid;
 
-  // 更新格子状态
-  updateGridState(bass, mid, highMid, dtSec);
+  // === 鼓点冲击波 ===
+  const bassDelta = bass - prevBass;
+  prevBass = bass;
+  if (bassDelta > 0.12) {
+    waveStart = now;
+    waveStrength = Math.min(1.4, Math.max(0.6, bass));
+  }
+  const waveAge = now - waveStart;
+  const waveRadius = (waveAge / 1000) * 0.75 * speed;
+  const waveAmp = Math.max(0, 1 - waveAge / 1500) * waveStrength;
 
-  // 绘制（每 2 帧绘制一次，节省性能）
-  frameCount++;
-  if (frameCount % 2 === 0) {
-    drawLED(bass, mid, highMid);
+  // === 扫描线（自上而下缓慢扫过）===
+  const scan = ((now * 0.00007 * speed) % 1 + 1) % 1;
+  const t = now * 0.001;
+
+  for (let i = 0; i < total; i++) {
+    const cf = colFrac[i];
+    const l = layerIdx[i];
+    const rnd = rand[i];
+
+    // 频谱插值：该列位置对应的频段强度
+    const fb = cf * 4;
+    const bi = Math.min(3, Math.floor(fb));
+    const bf = fb - bi;
+    let amp = bands[bi] * (1 - bf) + bands[bi + 1] * bf;
+    // 高频段本身能量低，稍微提一下
+    amp *= 1 + cf * 0.8;
+    // 按行做斜向调制，避免整列一起亮糊成"灯柱"
+    const rIdx = Math.floor((i % (ROWS * cols)) / cols);
+    const rowFrac = ROWS > 1 ? rIdx / (ROWS - 1) : 0.5;
+    amp *= 0.55 + 0.45 * (0.5 + 0.5 * Math.sin(rowFrac * 7.0 + cf * 8.5 + t * 0.9));
+
+    // 静止时的微弱呼吸
+    const idle = 0.03 + 0.04 * Math.sin(t * 1.6 + rnd * 6.28 + cf * 4.0);
+
+    // 冲击波：按到中心的距离算环状贡献
+    const dx = px[i];
+    const dy = py[i];
+    const dist = Math.sqrt(dx * dx + dy * dy) / (ROWS * cubeSize * 0.5);
+    const dw = (dist - waveRadius) * 6.0;
+    const wave = waveAmp * Math.exp(-dw * dw);
+
+    // 扫描线：靠近扫描位置的方块提亮
+    const scanY = py[i] / (ROWS * cubeSize) + 0.5;
+    let scanHit = 0;
+    if (Math.abs(scanY - scan) < 0.05) scanHit = 0.35 * (1 - Math.abs(scanY - scan) / 0.05);
+
+    // 综合能量（放大增益，让一般音量也有明显位移）
+    const e = Math.min(2.8, idle + amp * (1.7 + rnd * 0.9) + wave * 1.7 + scanHit);
+
+    // === 实例矩阵：厚度朝镜头方向伸出 + 尺寸随音量胀缩 ===
+    const depth = cubeSize * (0.25 + e * 0.95);
+    // 静音时方块缩小（露出更多黑色间隙），有声音时快速长大
+    const wide = cubeSize * (0.55 + Math.min(0.52, e * 0.28));
+    // 整块朝镜头方向推进，音量越大越"顶"出来
+    dummy.position.set(px[i], py[i], pz[i] + depth * 0.5 + e * cubeSize * 0.85);
+    dummy.scale.set(wide, wide, depth);
+    dummy.updateMatrix();
+    inst.setMatrixAt(i, dummy.matrix);
+
+    // === 实例颜色：低频暖、高频冷，命中染涟漪色 ===
+    tmpColor.copy(cWarm).lerp(cCool, cf);
+    tmpColor.lerp(cHot, Math.min(1, wave * 1.1 + e * 0.25));
+    const bright = Math.min(0.62, (0.015 + e * 0.22) * glow * (l === 0 ? 1 : 0.2));
+    tmpColor.multiplyScalar(bright);
+    inst.setColorAt(i, tmpColor);
   }
 
-  // 碰撞震动（用 bass 模拟）
-  if (bass > 0.7) {
-    dynamicsState.shake = Math.max(dynamicsState.shake, bass * 0.08);
+  inst.instanceMatrix.needsUpdate = true;
+  if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+
+  // 低频轻微镜头震动
+  if (bass > 0.75) {
+    dynamicsState.shake = Math.max(dynamicsState.shake, (bass - 0.75) * 0.12);
   }
 }
 
-// =================================================================
-//  工具函数
-// =================================================================
+/* ============================================================
+ * 调参 / 主题 / 释放
+ * ============================================================ */
 export function setBrickParam(key: keyof BrickParams, value: number): void {
   VIZ_BRICK_PARAMS[key] = value;
-  if (key === 'scale') {
-    initVizBrick();
-  }
+  if (key === 'scale') initVizBrick();
 }
 
 export function applyThemeToVizBrick(): void {
-  updateColorsFromTheme();
+  // 颜色每帧从主题读取，这里不需要额外处理（保留接口一致性）
 }
 
 export function disposeVizBrick(): void {
-  if (hudGroup) {
-    camera.remove(hudGroup);
-    hudGroup.traverse(obj => {
-      if (obj instanceof THREE.Mesh) {
-        obj.geometry.dispose();
-        if (Array.isArray(obj.material)) obj.material.forEach(m => m.dispose());
-        else (obj.material as THREE.Material).dispose();
-      }
-    });
-    hudGroup = null;
+  if (resizeHandler) {
+    window.removeEventListener('resize', resizeHandler);
+    resizeHandler = null;
   }
-  gridMesh = null;
-  canvas = null;
-  ctx = null;
-  if (texture) {
-    texture.dispose();
-    texture = null;
+  if (group) {
+    camera.remove(group);
+    group = null;
   }
+  if (inst) {
+    inst.dispose();
+    inst = null;
+  }
+  if (boxGeo) {
+    boxGeo.dispose();
+    boxGeo = null;
+  }
+  if (cubeMat) {
+    cubeMat.dispose();
+    cubeMat = null;
+  }
+  total = 0;
 }

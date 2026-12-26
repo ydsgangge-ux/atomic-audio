@@ -210,7 +210,7 @@ btnDemo?.addEventListener('click', () => {
 
 btnBreath?.addEventListener('click', () => {
   if (!isBreathActive()) {
-    triggerAtomicBreath(0, -12);
+    triggerAtomicBreath();
   }
 });
 
@@ -356,10 +356,10 @@ function loop(): void {
   }
 
   // === 后处理 ===
-  const breathIntensity = isBreathActive() ? 0.6 : 0;
-  // 节拍 / 吐息触发镜头冲击波（鼓点轻推，吐息瞬间全屏折射 + 白闪）
+  const breathIntensity = isBreathActive() ? 0.22 : 0;
+  // 节拍 / 吐息触发镜头冲击波（鼓点轻推，吐息瞬间轻微折射，不再全屏白闪）
   const breathOn = isBreathActive();
-  if (breathOn && !prevBreathOn) triggerPostPulse(1.0, 0.45);
+  if (breathOn && !prevBreathOn) triggerPostPulse(0.5, 0);
   else if (kickOk) triggerPostPulse(0.28 + Math.min(0.32, data.legacyBass * 0.6));
   else if (sparkOk) triggerPostPulse(0.12);
   prevBreathOn = breathOn;
@@ -403,7 +403,7 @@ if (desktop?.onSetTheme) {
 
 if (desktop?.onTriggerBreath) {
   desktop.onTriggerBreath(() => {
-    if (!isBreathActive()) triggerAtomicBreath(0, -12);
+    if (!isBreathActive()) triggerAtomicBreath();
   });
 }
 
@@ -441,7 +441,7 @@ if (!desktop?.isWallpaperMode) {
 
   // 触发原子吐息
   $('ctx-breath')?.addEventListener('click', () => {
-    if (!isBreathActive()) triggerAtomicBreath(0, -12);
+    if (!isBreathActive()) triggerAtomicBreath();
     contextMenu?.classList.remove('visible');
   });
 
@@ -690,9 +690,9 @@ if (!desktop?.isWallpaperMode) {
     const m = tuneViz.value as VizMode;
     setVizMode(m);
     const vizLabel: Record<VizMode, string> = {
-      pillars: '柱状阵列', sphere: '呼吸球', ring: '频谱光环', particles: '粒子云',
+      pillars: '柱状阵列', sphere: '呼吸球', ring: '扬声器振膜', particles: '粒子云',
       blackhole: '黑洞', saturn: '土星', smoke: '烟雾', tesseract: '四维空间',
-      tron: '光轮隧道', fireworks: '烟花夜空', brick: '掌机赛车',
+      tron: '光轮隧道', fireworks: '烟花夜空', brick: '光砖矩阵',
       armillary: '浑天仪', stage: '舞台灯光秀', underwater: '海底场景', flag: '广场升旗', kaleidoscope: '万花筒',
       bars: '经典频谱柱', radial: '圆形频谱', lissajous: '李萨如曲线',
     };
@@ -834,7 +834,7 @@ if (!desktop?.isWallpaperMode) {
   bindRange('tune-fw-rate', 'val-fw-rate', v => v.toFixed(2), v => { setFireworksParam('launchRate', v); saveVizParam('fireworks', 'launchRate', v); });
   bindRange('tune-fw-grav', 'val-fw-grav', v => v.toFixed(2), v => { setFireworksParam('gravity', v); saveVizParam('fireworks', 'gravity', v); });
 
-  // 掌机赛车
+  // 光砖矩阵
   bindRange('tune-brick-speed', 'val-brick-speed', v => v.toFixed(2), v => { setBrickParam('speed', v); saveVizParam('brick', 'speed', v); });
   bindRange('tune-brick-glow', 'val-brick-glow', v => v.toFixed(2), v => { setBrickParam('glow', v); saveVizParam('brick', 'glow', v); });
   bindRange('tune-brick-scale', 'val-brick-scale', v => v.toFixed(2), v => { setBrickParam('scale', v); saveVizParam('brick', 'scale', v); });

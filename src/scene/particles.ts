@@ -25,7 +25,12 @@ interface Meteor {
 const meteorGeo = new THREE.SphereGeometry(0.13, 8, 8);
 const meteors: Meteor[] = [];
 
+/** 舞台等模式会关掉流星/火花，避免地面出现散落的暗色碎点（看起来像黑圈） */
+let particlesEnabled = true;
+export function setParticlesEnabled(v: boolean): void { particlesEnabled = v; }
+
 export function spawnMeteor(): void {
+  if (!particlesEnabled) return;
   const half = (GRID_SIZE * SPACING) / 2;
   const x = (Math.random() - 0.5) * GRID_SIZE * SPACING * 0.85;
   const z = (Math.random() - 0.5) * GRID_SIZE * SPACING * 0.85;
@@ -52,6 +57,7 @@ const sparkGeo = new THREE.IcosahedronGeometry(0.07, 0);
 const sparks: Spark[] = [];
 
 export function spawnBurst(x: number, y: number, z: number, color: number): void {
+  if (!particlesEnabled) return;
   for (let i = 0; i < 14; i++) {
     const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 1 });
     const mesh = new THREE.Mesh(sparkGeo, mat);

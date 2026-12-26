@@ -51,13 +51,22 @@ function createWindow() {
     },
   });
 
+  const distIndex = path.join(__dirname, '..', 'dist', 'index.html');
   if (isDev) {
-    mainWindow.loadURL('http://localhost:5173');
-    if (!isWallpaperMode) {
-      mainWindow.webContents.openDevTools({ mode: 'detach' });
-    }
+    // dev：先连 Vite dev server；连不上（例如直接双击 bat 启动、没开 dev server）
+    // 就自动回退到构建好的 dist，避免出现只有背景色的空窗口
+    mainWindow.loadURL('http://localhost:5173').then(() => {
+      if (!isWallpaperMode) {
+        mainWindow.webContents.openDevTools({ mode: 'detach' });
+      }
+    }).catch(() => {
+      console.warn('[dev] 未检测到 Vite dev server，回退加载 dist/index.html');
+      mainWindow.loadFile(distIndex).catch((err) => {
+        console.error('[load] dist 加载失败，请先运行 npm run build：', err.message);
+      });
+    });
   } else {
-    mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+    mainWindow.loadFile(distIndex);
   }
 
   // 壁纸模式：加载完成后嵌入 WorkerW
