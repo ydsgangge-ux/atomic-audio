@@ -226,6 +226,15 @@
       animation: loading-slide 1.4s ease-in-out infinite;
     }
     @keyframes loading-slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(350%); } }
+
+    /* 壁纸模式：只留 3D 画面，隐藏所有 UI（标题/音频条/按钮/面板） */
+    body.wallpaper-mode #hud-top,
+    body.wallpaper-mode #dock,
+    body.wallpaper-mode #swatches,
+    body.wallpaper-mode #side-panel,
+    body.wallpaper-mode #tune-panel,
+    body.wallpaper-mode #context-menu,
+    body.wallpaper-mode #loading { display: none !important; }
   </style>
 </head>
 <body>

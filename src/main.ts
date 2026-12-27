@@ -28,7 +28,7 @@ import {
   updateBreathEffectRings, checkClimax,
 } from './scene/atomicBreath.js';
 import { initPostFX, updatePostFX, render, applyQualityToPostFX, triggerPostPulse } from './scene/postFX.js';
-import { setQualityLevel, getQuality, type QualityLevel, getVizMode, setVizMode, type VizMode } from './scene/config.js';
+import { setQualityLevel, getQuality, isQualityManual, nextLowerQuality, type QualityLevel, getVizMode, setVizMode, type VizMode } from './scene/config.js';
 import { initVizSphere, updateVizSphere, applyThemeToVizSphere, disposeVizSphere } from './scene/vizSphere.js';
 import { initVizRing, updateVizRing, applyThemeToVizRing, disposeVizRing } from './scene/vizRing.js';
 import { initVizParticles, updateVizParticles, applyThemeToVizParticles, disposeVizParticles } from './scene/vizParticles.js';
@@ -262,6 +262,10 @@ setTimeout(hideLoading, 1200);
 /* ---------- 9. 主渲染循环 ---------- */
 let lastFrameTime = performance.now();
 let meteorSpawnTimer = 0;
+// 自动画质：每 2 秒统计一次帧率，启动 6 秒后若明显掉帧就自动降一档（每个会话最多一次）
+let fpsWinFrames = 0;
+let fpsWinTime = 0;
+let autoQualityTried = false;
 
 /** 光波种类掩码：bit0=鼓点, bit1=高频, bit2=流星落地, bit3=原子吐息 */
 let rippleMask = 0b1111;
@@ -276,6 +280,26 @@ function loop(): void {
   lastFrameTime = now;
   const dt = rawDt * dynamicsState.timeScale;
   const dtk = dt / 16.67;
+
+  // === 自动画质降档 ===
+  fpsWinTime += rawDt;
+  fpsWinFrames++;
+  if (fpsWinTime >= 2000) {
+    const fps = (fpsWinFrames * 1000) / fpsWinTime;
+    // 帧数极少说明窗口被遮挡/挂起（rAF 被系统暂停），不能当性能问题处理
+    if (!autoQualityTried && now > 6000 && fpsWinFrames >= 5 && fps < 42
+        && !document.hidden && !isQualityManual()) {
+      const lower = nextLowerQuality(getQuality());
+      if (lower) {
+        autoQualityTried = true;
+        setQualityLevel(lower);
+        console.warn(`[quality] 实测 ${fps.toFixed(0)} FPS，自动降到 ${lower} 档并重载`);
+        setTimeout(() => location.reload(), 400);
+      }
+    }
+    fpsWinFrames = 0;
+    fpsWinTime = 0;
+  }
   clockAccum += dt / 1000;
   setClockTime(clockAccum);
 
@@ -389,8 +413,9 @@ const desktop = (window as unknown as {
 
 /** 壁纸模式：隐藏所有 UI 覆盖层，只保留 3D 场景和闪屏特效 */
 function hideAllUI(): void {
-  ['hud-top', 'dock', 'swatches', 'side-panel'].forEach((id) => {
-    document.getElementById(id)?.style.setProperty('display', 'none');
+  document.body.classList.add('wallpaper-mode');
+  ['hud-top', 'dock', 'swatches', 'side-panel', 'tune-panel', 'context-menu', 'loading'].forEach((id) => {
+    document.getElementById(id)?.style.setProperty('display', 'none', 'important');
   });
 }
 
@@ -679,7 +704,7 @@ if (!desktop?.isWallpaperMode) {
   if (tuneQuality) tuneQuality.value = getQuality();
   tuneQuality?.addEventListener('change', () => {
     const q = tuneQuality.value as QualityLevel;
-    setQualityLevel(q);
+    setQualityLevel(q, true);
     applyQualityToPostFX();
     const labelMap: Record<QualityLevel, string> = { low: '低', medium: '中', high: '高', ultra: '极致', insane: '发烧' };
     if (valQuality) valQuality.textContent = labelMap[q];

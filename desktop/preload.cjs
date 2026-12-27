@@ -12,7 +12,10 @@
  */
 const { contextBridge, ipcRenderer } = require('electron');
 
-const isWallpaperMode = process.argv.includes('--wallpaper');
+// 注意：preload 里的 process.argv 拿不到应用自定义参数（--wallpaper），
+// 必须向主进程同步询问一次，否则壁纸模式下 UI 不会隐藏。
+const isWallpaperMode = process.argv.includes('--wallpaper')
+  || ipcRenderer.sendSync('get-wallpaper-mode') === true;
 
 contextBridge.exposeInMainWorld('atomicDesktop', {
   /** 当前是否运行在 Electron 环境里 */

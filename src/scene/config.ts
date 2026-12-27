@@ -161,18 +161,66 @@ export const QUALITY_PRESETS: Record<QualityLevel, QualityPreset> = {
 
 /** 当前画质档位（运行时可切换，但需重建几何） */
 const QUALITY_KEY = 'atomic-audio-quality';
+/** 用户手动选过画质后置 1，自动降档就不再干预 */
+const QUALITY_MANUAL_KEY = 'atomic-audio-quality-manual';
+
+/**
+ * 首次启动时按硬件挑一个能跑的档位（别人电脑开箱即用的关键）：
+ * - 软件渲染 / 远程桌面 → 低
+ * - 核显 → 高分辨率或核心少时低档，否则中档
+ * - 独显 / Apple 自研 → 高
+ */
+function detectInitialQuality(): QualityLevel {
+  try {
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext('webgl2') as WebGL2RenderingContext | null;
+    let gpu = '';
+    if (gl) {
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      if (ext) gpu = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '').toLowerCase();
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+    }
+    const dpr = window.devicePixelRatio || 1;
+    const pixels = window.innerWidth * window.innerHeight * dpr * dpr;
+    const cores = navigator.hardwareConcurrency || 4;
+    if (/swiftshader|llvmpipe|basic render|software/.test(gpu)) return 'low';
+    if (/intel|uhd|hd graphics|iris|vega|radeon graphics|mali|adreno/.test(gpu)) {
+      return pixels > 3_500_000 || cores <= 4 ? 'low' : 'medium';
+    }
+    if (/nvidia|rtx|gtx|geforce|radeon rx|apple m/.test(gpu)) return 'high';
+    // 探测不到（隐私/驱动限制）：保守给中档，帧率太低时还会自动再降
+    return cores <= 4 ? 'low' : 'medium';
+  } catch (_) {
+    return 'medium';
+  }
+}
+
 function loadQuality(): QualityLevel {
   try {
     const saved = localStorage.getItem(QUALITY_KEY) as QualityLevel | null;
     if (saved && QUALITY_PRESETS[saved]) return saved;
   } catch (_) {}
-  return 'high';
+  const auto = detectInitialQuality();
+  try { localStorage.setItem(QUALITY_KEY, auto); } catch (_) {}
+  return auto;
 }
 let currentQuality: QualityLevel = loadQuality();
 export function getQuality(): QualityLevel { return currentQuality; }
-export function setQualityLevel(q: QualityLevel): void {
+export function setQualityLevel(q: QualityLevel, manual = false): void {
   currentQuality = q;
-  try { localStorage.setItem(QUALITY_KEY, q); } catch (_) {}
+  try {
+    localStorage.setItem(QUALITY_KEY, q);
+    if (manual) localStorage.setItem(QUALITY_MANUAL_KEY, '1');
+  } catch (_) {}
+}
+export function isQualityManual(): boolean {
+  try { return localStorage.getItem(QUALITY_MANUAL_KEY) === '1'; } catch (_) { return false; }
+}
+/** 自动降档：返回下一档（已是最低返回 null） */
+export function nextLowerQuality(q: QualityLevel): QualityLevel | null {
+  const order: QualityLevel[] = ['low', 'medium', 'high', 'ultra', 'insane'];
+  const i = order.indexOf(q);
+  return i > 0 ? order[i - 1] : null;
 }
 export function currentPreset(): QualityPreset { return QUALITY_PRESETS[currentQuality]; }
 

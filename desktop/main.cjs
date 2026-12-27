@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Electron 主进程
  *
  * 职责：
@@ -75,9 +75,10 @@ function createWindow() {
       try {
         const hwnd = mainWindow.getNativeWindowHandle();
         await embedIntoWallpaper(hwnd);
-        // 嵌入成功后显示，并铺满屏幕
         mainWindow.show();
-        mainWindow.setBounds({ x: 0, y: 0, width, height });
+        // 四周外扩：Chromium 的客户区比原生窗口小一截（无边框转换后的内缩），
+        // 只外扩 2px 盖不住，这里直接放大 60px，多出的部分会被桌面父窗口裁掉
+        mainWindow.setBounds({ x: -40, y: -40, width: width + 80, height: height + 80 });
         console.log('[wallpaper] embedded OK');
       } catch (err) {
         console.error('[wallpaper] embed failed, fallback to fullscreen:', err.message);
@@ -94,7 +95,7 @@ function createWindow() {
     screen.on('display-metrics-changed', () => {
       if (!mainWindow) return;
       const { width: w, height: h } = screen.getPrimaryDisplay().size;
-      mainWindow.setBounds({ x: 0, y: 0, width: w, height: h });
+      mainWindow.setBounds({ x: -40, y: -40, width: w + 80, height: h + 80 });
     });
   }
 
@@ -125,8 +126,8 @@ async function applyRuntimeWallpaper() {
     // 嵌入 WorkerW
     const hwnd = mainWindow.getNativeWindowHandle();
     await embedIntoWallpaper(hwnd);
-    // 嵌入后再次铺满（嵌入到 WorkerW 后坐标系可能变化）
-    mainWindow.setBounds({ x: 0, y: 0, width, height });
+    // 嵌入后用 DIP 再铺一次（外扩 60px，盖住 Chromium 客户区内缩，多出部分被父窗口裁掉）
+    mainWindow.setBounds({ x: -40, y: -40, width: width + 80, height: height + 80 });
     runtimeWallpaper = true;
     // 通知渲染进程隐藏 UI（dock/swatches/tune-panel）
     mainWindow.webContents.send('wallpaper-active');
@@ -263,6 +264,11 @@ app.whenReady().then(() => {
     },
     { useSystemPicker: false },
   );
+
+  // 渲染进程（preload）启动时同步查询是否壁纸模式：preload 的 process.argv 拿不到自定义参数
+  ipcMain.on('get-wallpaper-mode', (event) => {
+    event.returnValue = isWallpaperMode || runtimeWallpaper;
+  });
 
   // 运行时壁纸嵌入（右键"应用为动态壁纸"触发）
   ipcMain.handle('apply-wallpaper', async () => {

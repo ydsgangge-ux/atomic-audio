@@ -40,6 +40,8 @@ public class Win32 {
   public static extern int GetWindowLongW(IntPtr h, int index);
   [DllImport("user32.dll", SetLastError=true)]
   public static extern int SetWindowLongW(IntPtr h, int index, int value);
+  [DllImport("user32.dll")]
+  public static extern int GetSystemMetrics(int index);
   [DllImport("user32.dll", SetLastError=true)]
   public static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lParam);
   [DllImport("user32.dll", SetLastError=true, CharSet=CharSet.Unicode)]
@@ -103,6 +105,8 @@ if ($now -ne $worker) {
   throw ("SetParent failed: target parent=" + $now + " expected=" + $worker)
 }
 # SWP_NOSIZE|SWP_NOMOVE|SWP_NOACTIVATE|SWP_FRAMECHANGED|SWP_SHOWWINDOW
+# 注意：这里不要改窗口尺寸。原生改尺寸会让 Chromium 的渲染视口和真实窗口不同步，
+# 画面会缩在中间、四周露出旧壁纸。尺寸统一交给主进程用 setBounds（DIP）设置。
 [Win32]::SetWindowPos($target, [IntPtr]::Zero, 0, 0, 0, 0, 0x0003 -bor 0x0010 -bor 0x0020 -bor 0x0040) | Out-Null
 Write-Output "OK"
 `;
